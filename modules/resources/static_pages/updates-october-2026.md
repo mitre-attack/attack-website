@@ -10,6 +10,8 @@ save_as: resources/updates/updates-october-2026/index.html
 |:--------|:-----------|:---------|:-----|:-----------|
 | [ATT&CK v20](/versions/v20) | October 13, 2026 | Current version of ATT&CK | [v20.0 on MITRE/CTI](https://github.com/mitre/cti/releases/tag/ATT%26CK-v20.0) <br> [v20.1 on MITRE/CTI](https://github.com/mitre/cti/releases/tag/ATT%26CK-v20.1) | 19.2 - 20.0 [Details](/docs/changelogs/v19.2-v20.0/changelog-detailed.html) ([JSON](/docs/changelogs/v19.2-v20.0/changelog.json)) <br> 20.0 - 20.1 [Details](/docs/changelogs/v20.0-v20.1/changelog-detailed.html) ([JSON](/docs/changelogs/v20.0-v20.1/changelog.json)) |
 
+**Note: For the subsequent ATT&CK v20.2 release notes, see [Updates - December 2026](/resources/updates/updates-december-2026/).**
+
 The October 2026 (v20) ATT&CK release updates Techniques, Groups, Campaigns and Software for Enterprise, Mobile, and ICS.
 
 The biggest change in ATT&CK v20 is expanded coverage of recent adversary activity and tradecraft, including new Campaigns covering attacks on U.S. water utilities and an AI-assisted breach of Mexican government infrastructure, along with AI-focused and AI-enabled Techniques in Enterprise and execution and command and control Techniques in ICS.
