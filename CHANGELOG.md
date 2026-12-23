@@ -1,5 +1,12 @@
 # Website Changelog
 
+## v5.2.2 (2026-12-22)
+
+### Features
+
+* Release ATT&CK content version 20.2.
+  See detailed changes [here](https://github.com/mitre/cti/releases/tag/ATT%26CK-v20.2).
+
 ## v5.2.1 (2026-11-05)
 
 ### Features
