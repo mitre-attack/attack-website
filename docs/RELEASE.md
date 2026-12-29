@@ -67,11 +67,14 @@ Consult these sections as needed for step 4 in the above list.
     --old-version ${ATTACK_PREVIOUS_VERSION} \
     --new-version ${ATTACK_CURRENT_VERSION} \
     --output-dir ${ATTACK_WEBSITE_REPO}/modules/resources/docs/changelogs/v${ATTACK_PREVIOUS_VERSION}-v${ATTACK_CURRENT_VERSION}
-
+  
   # generate excel files
+  # the just command removes previously generated excel files and only keeps the latest version for every version
   uvx --from mitreattack-python attack-to-excel from-release \
     --version ${ATTACK_CURRENT_VERSION} \
-    --output=${ATTACK_WEBSITE_REPO}/modules/resources/docs/attack-excel-files
+    --output="${ATTACK_WEBSITE_REPO}/modules/resources/docs/attack-excel-files" &&
+    just --justfile "${ATTACK_WEBSITE_REPO}/justfile" \
+      prune-excel-releases "${ATTACK_CURRENT_VERSION}"
   ```
 
 ### Major release
