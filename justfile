@@ -37,6 +37,31 @@ build-website *args: _check-assets
 build-full-website *args: build-assets _check-assets
     {{ quote(python) }} update-attack.py "$@"
 
+# Remove older Excel releases in the same major version.
+prune-excel-releases version:
+    #!/usr/bin/env bash
+    set -eu
+
+    version="$1"
+    output="modules/resources/docs/attack-excel-files"
+
+    if [[ ! $version =~ ^[0-9]+\.[0-9]+$ || ! -d "$output/v$version" ]]; then
+        echo "Expected an exported Excel release at $output/v$version." >&2
+        exit 1
+    fi
+
+    major=${version%.*}
+    current_minor=${version##*.}
+
+    for release in "$output/v$major".*; do
+        minor=${release##*.}
+        if [[ -d "$release" && $minor =~ ^[0-9]+$ ]] &&
+            (( 10#$minor < 10#$current_minor )); then
+            echo "Removing ${release##*/}"
+            rm -r -- "$release"
+        fi
+    done
+
 _check-assets:
     @for asset in scripts/search_bundle.js style-attack.css style-user.css style-archive.css; do \
         if [ ! -s "attack-theme/static/$asset" ]; then \

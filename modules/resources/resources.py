@@ -336,7 +336,11 @@ def generate_working_with_attack():
         )
 
     excel_files_by_version = {}
+    seen_major_versions = set()
     for version in versions:
+        major_version = version.split(".", 1)[0]
+        if major_version in seen_major_versions:
+            continue
         version_path = os.path.join(attack_excel_root, version)
         if not os.path.isdir(version_path):
             continue
@@ -365,6 +369,7 @@ def generate_working_with_attack():
                 domain_list.append(domain_dict)
         if domain_list:
             excel_files_by_version[version] = domain_list
+            seen_major_versions.add(major_version)
 
     files_json = {"excel_files_by_version": excel_files_by_version}
     working_with_attack_content = resources_config.working_with_attack_md + json.dumps(files_json)
