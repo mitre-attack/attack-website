@@ -102,6 +102,7 @@ module.exports = class SearchService {
     this.allSearchResults = [];
     this.searchResults = [];
     this.openFilterDropdown = null;
+    this.documentsById = null;
 
     if (this.render_container?.on) {
       this.render_container.on('click', '#clear-search-filters', () => this.resetFilters());
@@ -157,11 +158,15 @@ module.exports = class SearchService {
    */
   async initializeAsync(documents) {
 
-    let searchableDocuments;
+    // If documents are defined, then load them into the AttackIndex instance.
     if (documents) {
       console.debug('Indexing documents: ', documents);
 
-      searchableDocuments = documents.map((document) => this.#normalizeDocumentMetadata(document));
+      const searchableDocuments = documents.map((document) => this.#normalizeDocumentMetadata(document));
+
+      this.maxSearchResults = searchableDocuments.length;
+      // Reuse the cold build's documents until the overlay closes.
+      this.documentsById = Promise.resolve(new Map(searchableDocuments.map((document) => [document.id, document])));
 
       // Add the data to the in-memory FlexSearch instance
       await this.attackIndex.addBulk(searchableDocuments);
@@ -176,17 +181,11 @@ module.exports = class SearchService {
     } else {
       console.debug('Restoring search index from backup...');
 
-      // Restore both parts of the same build in parallel.
-      [searchableDocuments] = await Promise.all([
-        this.contentDb.getAll(),
-        this.restoreSearchIndexFromBackup(),
-      ]);
-    }
+      this.maxSearchResults = await this.contentDb.count();
 
-    // FlexSearch returns IDs. Reuse one document per ID across queries instead of
-    // starting a new IndexedDB transaction for every match on every keystroke.
-    this.documentsById = new Map(searchableDocuments.map((document) => [document.id, document]));
-    this.maxSearchResults = this.documentsById.size;
+      // If no documents were provided, then attempt to load them from the IndexedDB database
+      await this.restoreSearchIndexFromBackup();
+    }
   }
 
   /**
@@ -255,13 +254,33 @@ module.exports = class SearchService {
     }
   }
 
+  // Share a single read during this search session. A pending read resolves only
+  // its own promise, so closing the overlay cannot repopulate the next session.
+  prepareSearch() {
+    if (!this.documentsById) {
+      this.documentsById = this.contentDb.getAll().then((documents) => {
+        const byId = new Map(documents.map((document) => [document.id, document]));
+        // Release the read result independently of the session map.
+        documents.length = 0;
+        return byId;
+      }).catch(() => null);
+    }
+    return this.documentsById;
+  }
+
   /**
    * Resolves matching IDs in relevance order, skipping missing documents.
    * @param {number[]} positions - Ordered FlexSearch matches.
    * @returns {Promise<Object[]>} The matching documents.
    */
   async resolveSearchResults(positions) {
-    return positions.map((position) => this.documentsById.get(position)).filter(Boolean);
+    if (!positions.length) return [];
+    const byId = await this.prepareSearch();
+    if (byId) return positions.map((position) => byId.get(position)).filter(Boolean);
+
+    // A failed prefetch must not prevent individual reads from working.
+    const documents = await Promise.all(positions.map((position) => this.contentDb.get(position)));
+    return documents.filter(Boolean);
   }
 
   /**
@@ -287,7 +306,9 @@ module.exports = class SearchService {
       return;
     }
 
-    const results = await this.attackIndex.search(this.currentQuery.clean, ["title", "content"], this.maxSearchResults);
+    const text = this.currentQuery.clean;
+    const results = await this.attackIndex.search(text, ['title', 'content'], this.maxSearchResults);
+    if (text !== this.currentQuery.clean) return;
     console.debug('search index results: ', results);
 
     /**
@@ -309,7 +330,9 @@ module.exports = class SearchService {
      *     ]
      */
 
-    this.allSearchResults = this.#filterAndPromoteExactAttackIdMatches(await this.#setSearchResults(results));
+    const documents = await this.#setSearchResults(results);
+    if (text !== this.currentQuery.clean) return;
+    this.allSearchResults = this.#filterAndPromoteExactAttackIdMatches(documents);
     this.#renderFilteredSearchResults();
   }
 
@@ -466,21 +489,9 @@ module.exports = class SearchService {
     const titlePositions = results.find(r => r?.field === 'title')?.result ?? [];
     const contentPositions = results.find(r => r?.field === 'content')?.result ?? [];
 
-    /**
-     * Dedup the search results retrieved by searching the content index. The new filtered array will contain only those
-     * elements from contentPositions that are not present in titlePositions.
-     *
-     * We do this because (1) we don't want to render duplicate search results, and (2) we want to prioritize search
-     * results retrieved from the title index because title matches are weighted higher than content matches
-     */
-    const filteredContentPositions = contentPositions.filter(pos => !titlePositions.includes(pos));
-
-    // Resolve the FlexSearch results to the original elements stored in index.json
-    const titleDocuments = await this.resolveSearchResults(titlePositions);
-    const contentDocuments = await this.resolveSearchResults(filteredContentPositions);
-
-    // Concatenate the two arrays, with title results appearing first in the concatenated array.
-    return titleDocuments.concat(contentDocuments);
+    // A single lookup preserves title priority and avoids starting a second
+    // content read if the overlay closes while the first read is in flight.
+    return this.resolveSearchResults([...new Set([...titlePositions, ...contentPositions])]);
   }
 
   /**
@@ -598,6 +609,7 @@ module.exports = class SearchService {
    * Clears query-scoped search state and resets filters to the default all-selected state.
    */
   clearSession() {
+    this.documentsById = null;
     this.currentQuery.clean = '';
     this.allSearchResults = [];
     this.searchResults = [];

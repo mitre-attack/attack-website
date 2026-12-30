@@ -243,6 +243,8 @@ searchButton.on('click', openSearch);
 
 // Set up event handler for search input
 searchInput.on('input', (e) => {
+  // Overlap the session's content read with the existing typing delay.
+  if (searchServiceIsLoaded && e.target.value.trim()) searchService.prepareSearch();
   console.log(`Executing search on input: ${e.target.value}`);
   debounce.debounce(() => {
     console.log(`debounce callback: ${e.target.value}`);

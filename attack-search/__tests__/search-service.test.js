@@ -61,8 +61,9 @@ describe('SearchService', () => {
     test.each(['cold', 'cached'])('Resolves %s results in order without per-match reads', async (state) => {
         const documents = [data[4], data[0], data[1]];
         const get = jest.spyOn(searchService.contentDb, 'get');
-        const getAll = jest.spyOn(searchService.contentDb, 'getAll').mockResolvedValue(documents);
+        const getAll = jest.spyOn(searchService.contentDb, 'getAll').mockImplementation(async () => [...documents]);
         if (state === 'cached') {
+            jest.spyOn(searchService.contentDb, 'count').mockResolvedValue(documents.length);
             searchService.restoreSearchIndexFromBackup = jest.fn().mockResolvedValue(undefined);
             await searchService.initializeAsync(null);
         } else {
@@ -70,12 +71,48 @@ describe('SearchService', () => {
         }
 
         expect(searchService.maxSearchResults).toBe(documents.length);
+        expect(getAll).not.toHaveBeenCalled();
+        searchService.prepareSearch();
         for (const ids of [[2, 42, 5, 1], [2, 5, 1]]) {
             const results = await searchService.resolveSearchResults(ids);
             expect(results.map(doc => doc.id)).toEqual([2, 5, 1]);
         }
         expect(get).not.toHaveBeenCalled();
         expect(getAll).toHaveBeenCalledTimes(state === 'cached' ? 1 : 0);
+
+        searchService.clearSession();
+        expect(await searchService.resolveSearchResults([1])).toEqual([data[0]]);
+        expect(getAll).toHaveBeenCalledTimes(state === 'cached' ? 2 : 1);
+    });
+
+    test('Closing during a query does not start a background document read', async () => {
+        searchService.attackIndex.search = jest.fn().mockResolvedValue([{ field: 'title', result: [1] }]);
+        const getAll = jest.spyOn(searchService.contentDb, 'getAll');
+        const pending = searchService.query('machine');
+        searchService.clearSession();
+        await pending;
+        expect(getAll).not.toHaveBeenCalled();
+        expect(searchService.render_container.append).not.toHaveBeenCalled();
+    });
+
+    test('Closing during the initial read cannot overwrite a later session', async () => {
+        let finish;
+        searchService.contentDb.getAll = jest.fn()
+            .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+            .mockResolvedValueOnce([data[1]]);
+        const first = searchService.prepareSearch();
+        searchService.clearSession();
+        await searchService.prepareSearch();
+        finish([data[0]]);
+        await first;
+        expect(await searchService.resolveSearchResults([1, 2])).toEqual([data[1]]);
+    });
+
+    test('Falls back to individual reads when the session prefetch fails', async () => {
+        searchService.contentDb.getAll = jest.fn().mockRejectedValue(new Error('Read interrupted'));
+        searchService.contentDb.get = jest.fn(async id => data.find(document => document.id === id));
+        await searchService.prepareSearch();
+        expect(await searchService.resolveSearchResults([2, 42, 1])).toEqual([data[1], data[0]]);
     });
 
     test('Waits for FlexSearch indexing before backing up the search index', async () => {
