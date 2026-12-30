@@ -170,9 +170,11 @@ module.exports = class SearchService {
 
       console.debug('Backing up search index...');
 
-      // Backup the in-memory FlexSearch index for later restoration
-      await this.backupSearchIndex();
-      await this.contentDb.bulkPut(searchableDocuments, 100);
+      // These writes use separate stores. The cache is ready only when both complete.
+      await Promise.all([
+        this.backupSearchIndex(),
+        this.contentDb.bulkPut(searchableDocuments, 100),
+      ]);
 
       console.debug('Backup of search index completed.');
     } else {

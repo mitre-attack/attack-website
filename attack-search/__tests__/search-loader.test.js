@@ -25,6 +25,24 @@ describe('search loader', () => {
       .rejects.toEqual({ status: 0 });
   });
 
+  test('retry reuses in-flight and completed files, restoring the original order', async () => {
+    const requests = new Map();
+    const paths = ['techniques.json', 'software.json', 'groups.json'];
+    let finish;
+    const getJSON = jest.fn()
+      .mockResolvedValueOnce([{ id: 1 }])
+      .mockRejectedValueOnce({ status: 0 })
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce([{ id: 2 }]);
+    await expect(loadSearchDocuments('/search/', paths, getJSON, requests)).rejects.toEqual({ status: 0 });
+
+    const retry = loadSearchDocuments('/search/', paths, getJSON, requests);
+    expect(getJSON).toHaveBeenCalledTimes(4);
+    expect(getJSON).toHaveBeenLastCalledWith('/search/software.json');
+    finish([{ id: 3 }]);
+    await expect(retry).resolves.toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+  });
+
   test('fails malformed existing search files', async () => {
     const getJSON = jest.fn(() => Promise.reject(new SyntaxError('Unexpected token')));
 

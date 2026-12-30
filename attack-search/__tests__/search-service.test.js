@@ -76,6 +76,26 @@ describe('SearchService', () => {
         expect(searchService.backupSearchIndex).toHaveBeenCalled();
     });
 
+    test('waits for both independent cache writes and propagates a failed write', async () => {
+        let finishBackup;
+        searchService.attackIndex.addBulk = jest.fn().mockResolvedValue(undefined);
+        searchService.backupSearchIndex = jest.fn(() => new Promise(resolve => { finishBackup = resolve; }));
+        searchService.contentDb.bulkPut = jest.fn().mockResolvedValue(undefined);
+        const complete = jest.fn();
+
+        const initialization = searchService.initializeAsync(data).then(complete);
+        await new Promise(resolve => setImmediate(resolve));
+        expect(searchService.contentDb.bulkPut).toHaveBeenCalled();
+        expect(complete).not.toHaveBeenCalled();
+        finishBackup();
+        await initialization;
+        expect(complete).toHaveBeenCalledTimes(1);
+
+        searchService.backupSearchIndex.mockResolvedValue(undefined);
+        searchService.contentDb.bulkPut.mockRejectedValue(new Error('QuotaExceededError'));
+        await expect(searchService.initializeAsync(data)).rejects.toThrow('QuotaExceededError');
+    });
+
     test('Backup search index completes when FlexSearch exports fewer than nine persisted chunks', async () => {
         const exportedChunks = [
             ['title.1.map', 'title map data'],

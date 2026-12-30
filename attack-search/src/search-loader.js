@@ -3,13 +3,15 @@ function isMissingSearchIndexError(error) {
   return error?.status === 404;
 }
 
-async function loadSearchDocuments(baseUrl, searchFilePaths, getJSON) {
+async function loadSearchDocuments(baseUrl, searchFilePaths, getJSON, requests = new Map()) {
   const settled = await Promise.all(searchFilePaths.map(async (filename) => {
     const url = `${baseUrl}${filename}`;
 
     try {
+      // A retry can reuse the successful and still pending requests from this download.
+      if (!requests.has(url)) requests.set(url, getJSON(url));
       return {
-        documents: await getJSON(url),
+        documents: await requests.get(url),
         filename,
         loaded: true,
       };
@@ -18,6 +20,7 @@ async function loadSearchDocuments(baseUrl, searchFilePaths, getJSON) {
         console.debug(`Skipping missing search index file: ${filename}`);
         return { documents: [], filename, loaded: false };
       }
+      requests.delete(url);
       throw error;
     }
   }));

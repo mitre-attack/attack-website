@@ -10,6 +10,9 @@ const mockJquery = jest.fn((selector) => {
 
   const api = {
     addClass: jest.fn(() => api),
+    append: jest.fn(() => api),
+    hasClass: jest.fn(() => false),
+    trigger: jest.fn(() => api),
     attr: jest.fn(() => api),
     data: jest.fn(),
     focus: jest.fn(() => api),
@@ -228,6 +231,45 @@ describe('search event bindings', () => {
     expect(mockJqueryApis['#search-icon'].addClass).toHaveBeenCalledWith('error-icon');
     expect(global.localStorage.removeItem).toHaveBeenCalledWith(cacheKey);
     expect(service.db.indexeddb.delete).toHaveBeenCalledTimes(1);
+  });
+
+  test('a dropped connection allows an in-place retry of the current input', async () => {
+    loadSearchDocuments.mockRejectedValueOnce({ status: 0 });
+    require('../src/index');
+    openSearch();
+    type('windows');
+    await settle();
+    expect(service.query).not.toHaveBeenCalled();
+    expect(global.localStorage.setItem).not.toHaveBeenCalled();
+    expect(mockJqueryApis['#search-results-footer'].append).toHaveBeenCalledWith(expect.stringContaining('Retry'));
+    expect(mockJqueryApis['#search-parsing-icon'].hide).toHaveBeenCalledTimes(1);
+    expect(mockJqueryApis['#search-button'].prop).not.toHaveBeenCalledWith('disabled', true);
+
+    mockJqueryApis['#search-input'].trigger.mockImplementation(() => type('windows'));
+    handlerForSelector('#retry-search')();
+    await settle();
+    expect(mockJqueryApis['#search-input'].prop).toHaveBeenLastCalledWith('disabled', false);
+    expect(loadSearchDocuments).toHaveBeenCalledTimes(2);
+    expect(loadSearchDocuments.mock.calls[1][3]).toBe(loadSearchDocuments.mock.calls[0][3]);
+    expect(require('../src/search-service')).toHaveBeenCalledTimes(1);
+    expect(service.initializeAsync).toHaveBeenCalledTimes(1);
+    expect(service.query).toHaveBeenCalledTimes(1);
+    expect(service.query).toHaveBeenCalledWith('windows', expect.any(Function));
+    expect(global.localStorage.setItem).toHaveBeenCalledWith(cacheKey, cachedBuildId);
+  });
+
+  test('closing after a connection loss releases partial data and reopens with a fresh download', async () => {
+    loadSearchDocuments.mockRejectedValueOnce({ status: 0 });
+    require('../src/index');
+    openSearch();
+    type('windows');
+    await settle();
+    handlerForSelector('#close-search-icon')();
+    openSearch();
+    await settle();
+    expect(loadSearchDocuments.mock.calls[1][3]).not.toBe(loadSearchDocuments.mock.calls[0][3]);
+    expect(service.query).not.toHaveBeenCalled();
+    expect(service.initializeAsync).toHaveBeenCalledTimes(1);
   });
 
   test('a failed download stops pending searches and shows a reload message', async () => {

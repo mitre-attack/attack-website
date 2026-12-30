@@ -36,6 +36,7 @@ const searchCacheVersion = `${searchCacheSchemaVersion}-${searchCacheCompatibili
 const searchCacheKey = `saved_uuid_search_schema_${searchCacheVersion}`;
 let searchService;
 let searchReady;
+let downloads;
 let inputVersion = 0;
 
 // Put the search controls into their unavailable state and explain why on hover.
@@ -82,10 +83,17 @@ async function initializeSearchService() {
   try {
     const cachedBuildId = `${build_uuid}-search-${searchCacheVersion}`;
     restoring = localStorage.getItem(searchCacheKey) === cachedBuildId;
-    searchService = new SearchService('search-results', cachedBuildId);
-    searchService.clearSession();
+    if (!searchService) {
+      searchService = new SearchService('search-results', cachedBuildId);
+      searchService.clearSession();
+    }
 
-    const documents = restoring ? null : await loadSearchDocuments(`${baseURL}/search/`, searchFilePaths, $.getJSON);
+    let documents = null;
+    if (!restoring) {
+      if (!downloads) downloads = new Map();
+      documents = await loadSearchDocuments(`${baseURL}/search/`, searchFilePaths, $.getJSON, downloads);
+    }
+    downloads = null;
     await searchService.initializeAsync(documents);
     if (!restoring) {
       localStorage.setItem(searchCacheKey, cachedBuildId);
@@ -94,6 +102,19 @@ async function initializeSearchService() {
     return searchService;
   } catch (error) {
     console.error('Failed to initialize SearchService:', error);
+    if (downloads && error?.status === 0) {
+      // Retry only interrupted files. Closing the overlay frees any partial download.
+      if (searchOverlay.hasClass('hidden')) downloads = null;
+      searchReady = null;
+      inputVersion += 1;
+      searchInput.prop('disabled', true);
+      $('#search-filters :input').prop('disabled', true);
+      searchResultsFooter.text('Search data could not be downloaded. Check your connection.')
+        .append('<button type="button" class="btn btn-primary" id="retry-search">Retry</button>');
+      searchBody.show();
+      return null;
+    }
+    downloads = null;
     markSearchUnavailable(SEARCH_INDEX_FAILED_MESSAGE);
     if (restoring) await invalidateSearchCache();
     return null;
@@ -106,12 +127,18 @@ function openSearch() {
   searchBody.hide();
   searchOverlay.show();
   searchOverlay.removeClass('hidden');
+  if (!searchReady && searchService) {
+    searchResultsFooter.text('');
+    searchInput.prop('disabled', false);
+    $('#search-filters :input').prop('disabled', false);
+  }
   searchInput.focus();
   if (!searchReady) searchReady = initializeSearchService();
 }
 
 function closeSearch() {
   inputVersion += 1;
+  if (!searchReady) downloads = null;
   searchInput.val('');
   searchService?.clearSession();
   searchOverlay.hide();
@@ -152,6 +179,11 @@ closeButton.on('click', closeSearch);
 
 // Set up event handlers for opening search
 searchButton.on('click', openSearch);
+
+searchResultsFooter.on('click', '#retry-search', () => {
+  openSearch();
+  searchInput.trigger('input');
+});
 
 // Set up event handler for search input
 searchInput.on('input', (e) => {
