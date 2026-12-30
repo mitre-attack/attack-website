@@ -21,7 +21,8 @@ function initSidenavScroll() {
 $(document).ready(function() {
     positionBody();
     initSidenavScroll();
-    $('[data-toggle="tooltip"]').tooltip();
+    // Let Bootstrap create each tooltip on first hover or focus, including hidden matrix cells.
+    $(document.body).tooltip({ selector: '[data-toggle="tooltip"]' });
 });
 
 // when the document resizes, position body
