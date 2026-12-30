@@ -74,7 +74,7 @@ module.exports = class SearchService {
    * @param {string} tag - The ID of the DOM element that will be used as the container for rendering search results.
    * @param {string} [buildId] - An optional build ID used as a part of the IndexedDB database name.
    */
-  constructor(tag, buildId) {
+  constructor(tag, buildId, prebuilt = false) {
 
     // 2* buffer is roughly the size of the result preview
     this.buffer = 200;
@@ -106,6 +106,9 @@ module.exports = class SearchService {
     if (this.render_container?.on) {
       this.render_container.on('click', '#clear-search-filters', () => this.resetFilters());
     }
+
+    this.renderVersion = 0;
+    if (prebuilt) return;
 
     /**
      * The following two IndexedDBWrapper instances initialize two IndexedDB tables. Each instance corresponds to one
@@ -266,6 +269,72 @@ module.exports = class SearchService {
     return docs
       .filter(doc => doc !== null && doc !== undefined)
       .map(doc => this.#normalizeDocumentMetadata(doc));
+  }
+
+  showError(error) {
+    this.renderVersion += 1;
+    if (!this.partial) this.render_container.empty();
+    // eslint-disable-next-line no-console
+    console.error('Failed to load search data', error);
+    searchBody.show();
+    searchResultsFooter.text('Search could not finish. Check your connection and try again.');
+  }
+
+  async queryPrebuilt(query, catalog, valid) {
+    this.valid = valid;
+    this.partial = false;
+    this.retained = null;
+    this.catalog = catalog;
+    this.renderVersion += 1;
+    this.#cleanTheQuery(query);
+    this.render_container.empty();
+    this.#clearResultsFooter();
+    this.allSearchResults = [];
+    this.searchResults = [];
+    if (!query) {
+      searchBody.hide();
+      this.#updateFilterControls();
+      return;
+    }
+    const { early, complete } = await catalog.find(this.currentQuery.clean);
+    if (!valid()) return;
+    this.partial = true;
+    this.allSearchResults = early;
+    this.#renderFilteredSearchResults();
+    const matches = await complete();
+    if (!valid()) return;
+    this.partial = false;
+    this.allSearchResults = this.#filterAndPromoteExactAttackIdMatches(matches);
+    this.#renderFilteredSearchResults();
+  }
+
+  async renderPrebuiltPage(page, version) {
+    const current = () => this.valid() && version === this.renderVersion;
+    if (this.partial) {
+      this.render_container.empty();
+      this.retained = page.map((doc) => doc.id);
+      if (page.length) this.#renderSearchResults(page.map((doc) => ({ ...doc, content: '' })));
+      searchBody.show();
+      searchResultsPagination.empty();
+      searchResultsFooter.text(page.length ? 'Title and ID matches. Searching full text…' : 'Searching full text…');
+      return;
+    }
+    // Keep early matches in place, including focus, if they still lead the filtered page.
+    const keep = this.retained?.every((id, i) => page[i]?.id === id) ? this.retained.length : 0;
+    try {
+      const rest = await Promise.all(page.slice(keep).map((doc) => this.catalog.preview(doc.id)));
+      if (!current()) return;
+      this.retained = null;
+      if (keep) {
+        this.render_container.append(rest.map((doc) => this.#resultToHTML(doc)).join(''));
+        this.#renderResultsFooter();
+      } else {
+        this.render_container.empty();
+        this.#renderSearchResults(rest);
+      }
+    } catch (error) {
+      if (current()) this.showError(error);
+    }
   }
 
   /**
@@ -602,6 +671,9 @@ module.exports = class SearchService {
    * Clears query-scoped search state and resets filters to the default all-selected state.
    */
   clearSession() {
+    this.renderVersion += 1;
+    this.catalog = null;
+    this.retained = null;
     this.currentQuery.clean = '';
     this.allSearchResults = [];
     this.searchResults = [];
@@ -704,11 +776,17 @@ module.exports = class SearchService {
   }
 
   #renderCurrentSearchResultPage() {
-    if (this.render_container?.html) this.render_container.html('');
+    if (!this.catalog && this.render_container?.html) this.render_container.html('');
     this.searchResults = this.applyFilters(this.allSearchResults);
     this.#updateFilterControls();
     const startIndex = (this.currentPage - 1) * this.pageLimit;
-    this.#renderSearchResults(this.searchResults.slice(startIndex, startIndex + this.pageLimit));
+    const page = this.searchResults.slice(startIndex, startIndex + this.pageLimit);
+    if (this.catalog) {
+      this.renderVersion += 1;
+      this.renderPrebuiltPage(page, this.renderVersion);
+    } else {
+      this.#renderSearchResults(page);
+    }
   }
 
   #matchesSelectedPageTypes(document) {
@@ -965,7 +1043,8 @@ module.exports = class SearchService {
     this.currentQuery.clean = query.trim();
 
     // build joined string
-    const joined = `(${this.currentQuery.clean.split(/\s+/).join('|')})`;
+    const terms = this.currentQuery.clean.split(/\s+/).map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const joined = `(${terms.join('|')})`;
     this.currentQuery.joined = new RegExp(joined, 'gi');
 
     // Build regex for each word

@@ -209,3 +209,47 @@ function handlerForSelector(selector) {
 function toCamelCase(key) {
   return key.replace(/-([a-z])/g, (_, char) => char.toUpperCase());
 }
+
+describe('prebuilt search startup', () => {
+  beforeEach(() => {
+    jest.resetModules();
+    mockJqueryCalls.length = 0;
+    global.document = {};
+    global.window = {
+      base_url: '/versions/20/',
+      search_catalog: 'catalog-test.json',
+      addEventListener: jest.fn(),
+      requestIdleCallback: jest.fn(),
+      navigator: { connection: {} },
+    };
+    jest.doMock('../src/prebuilt', () => jest.fn().mockResolvedValue({}));
+  });
+
+  afterEach(() => {
+    delete global.document;
+    delete global.window;
+  });
+
+  test('shares catalog loading between idle and first open', () => {
+    require('../src/index');
+    const load = require('../src/prebuilt');
+    expect(load).not.toHaveBeenCalled();
+    window.addEventListener.mock.calls[0][1]();
+    window.requestIdleCallback.mock.calls[0][0]();
+    handlerForSelector('#search-button')();
+    expect(load).toHaveBeenCalledWith('/versions/20/', 'catalog-test.json');
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  test('data saver defers until open and failed requests can retry', async () => {
+    window.navigator.connection.saveData = true;
+    require('../src/index');
+    expect(window.addEventListener).not.toHaveBeenCalled();
+    const load = require('../src/prebuilt');
+    load.mockRejectedValueOnce(new Error('offline'));
+    handlerForSelector('#search-button')();
+    await new Promise(resolve => setImmediate(resolve));
+    handlerForSelector('#search-button')();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+});

@@ -1,5 +1,9 @@
 # Website Changelog
 
+## Unreleased
+
+* Prebuild the search index and load title matches before full-text results.
+
 ## v5.2.2 (2026-12-22)
 
 ### Features
