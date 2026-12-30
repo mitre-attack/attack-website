@@ -58,6 +58,26 @@ describe('SearchService', () => {
         expect(tableResults).toEqual(data);
     });
 
+    test.each(['cold', 'cached'])('Resolves %s results in order without per-match reads', async (state) => {
+        const documents = [data[4], data[0], data[1]];
+        const get = jest.spyOn(searchService.contentDb, 'get');
+        const getAll = jest.spyOn(searchService.contentDb, 'getAll').mockResolvedValue(documents);
+        if (state === 'cached') {
+            searchService.restoreSearchIndexFromBackup = jest.fn().mockResolvedValue(undefined);
+            await searchService.initializeAsync(null);
+        } else {
+            await searchService.initializeAsync(documents);
+        }
+
+        expect(searchService.maxSearchResults).toBe(documents.length);
+        for (const ids of [[2, 42, 5, 1], [2, 5, 1]]) {
+            const results = await searchService.resolveSearchResults(ids);
+            expect(results.map(doc => doc.id)).toEqual([2, 5, 1]);
+        }
+        expect(get).not.toHaveBeenCalled();
+        expect(getAll).toHaveBeenCalledTimes(state === 'cached' ? 1 : 0);
+    });
+
     test('Waits for FlexSearch indexing before backing up the search index', async () => {
         let resolveAddBulk;
         searchService.attackIndex.addBulk = jest.fn(() => new Promise((resolve) => {

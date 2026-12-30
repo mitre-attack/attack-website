@@ -157,13 +157,11 @@ module.exports = class SearchService {
    */
   async initializeAsync(documents) {
 
-    // If documents are defined, then load them into the AttackIndex instance.
+    let searchableDocuments;
     if (documents) {
       console.debug('Indexing documents: ', documents);
 
-      const searchableDocuments = documents.map(document => this.#normalizeDocumentMetadata(document));
-
-      this.maxSearchResults = searchableDocuments.length;
+      searchableDocuments = documents.map((document) => this.#normalizeDocumentMetadata(document));
 
       // Add the data to the in-memory FlexSearch instance
       await this.attackIndex.addBulk(searchableDocuments);
@@ -178,11 +176,17 @@ module.exports = class SearchService {
     } else {
       console.debug('Restoring search index from backup...');
 
-      this.maxSearchResults = await this.contentDb.count();
-
-      // If no documents were provided, then attempt to load them from the IndexedDB database
-      await this.restoreSearchIndexFromBackup();
+      // Restore both parts of the same build in parallel.
+      [searchableDocuments] = await Promise.all([
+        this.contentDb.getAll(),
+        this.restoreSearchIndexFromBackup(),
+      ]);
     }
+
+    // FlexSearch returns IDs. Reuse one document per ID across queries instead of
+    // starting a new IndexedDB transaction for every match on every keystroke.
+    this.documentsById = new Map(searchableDocuments.map((document) => [document.id, document]));
+    this.maxSearchResults = this.documentsById.size;
   }
 
   /**
@@ -245,27 +249,19 @@ module.exports = class SearchService {
 
     for (const document of documents) {
       await this.attackIndex.import(document.key, document.data);
+      // IndexedDB can retain the last read until another transaction. Release
+      // each serialized chunk once FlexSearch owns the in-memory index.
+      document.data = null;
     }
   }
 
   /**
-   * Given an array of index positions returned by a FlexSearch query, retrieves the original content for each position
-   * from the IndexedDB content_table and returns an array of matching documents.
-   *
-   * @param {number[]} positions - An array of index positions returned by a FlexSearch query.
-   * @returns {Promise<Object[]>} - An array of matching documents retrieved from the IndexedDB content_table.
+   * Resolves matching IDs in relevance order, skipping missing documents.
+   * @param {number[]} positions - Ordered FlexSearch matches.
+   * @returns {Promise<Object[]>} The matching documents.
    */
   async resolveSearchResults(positions) {
-    // Create an array of promises to get documents from the IndexedDB content_table
-    const getPromises = positions.map(position => this.contentDb.get(position));
-
-    // Wait for all promises to resolve
-    const docs = await Promise.all(getPromises);
-
-    // Filter out null or undefined documents
-    return docs
-      .filter(doc => doc !== null && doc !== undefined)
-      .map(doc => this.#normalizeDocumentMetadata(doc));
+    return positions.map((position) => this.documentsById.get(position)).filter(Boolean);
   }
 
   /**
