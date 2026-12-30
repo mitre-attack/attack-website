@@ -9,6 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from loguru import logger
+from PIL import Image, ImageOps
 
 import modules
 from modules import site_config, util
@@ -50,6 +51,7 @@ def generate_resources():
     # Move templates to templates directory
     util.buildhelpers.move_templates(resources_config.module_name, resources_config.resources_templates_path)
     copy_docs(module_docs_path=resources_config.docs_path)
+    generate_council_portraits()
     generate_working_with_attack()
     generate_presentation_archive()
     generate_training_pages()
@@ -69,6 +71,23 @@ def copy_docs(module_docs_path):
         os.makedirs(site_config.docs_dir, exist_ok=True)
 
         shutil.copytree(module_docs_path, site_config.docs_dir, dirs_exist_ok=True)
+
+
+def generate_council_portraits() -> None:
+    """Build 2× portraits for the largest (192px) member cards, preserving the CSS crop."""
+    originals = Path("attack-theme/static/images/advisory-council")
+    destination = Path(site_config.docs_dir) / "advisory-council"
+    destination.mkdir(parents=True, exist_ok=True)
+    for source in originals.iterdir():
+        if source.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
+            continue
+        with Image.open(source) as image:
+            portrait = ImageOps.fit(
+                ImageOps.exif_transpose(image), (384, 384), method=Image.Resampling.LANCZOS, centering=(0.5, 0.2)
+            )
+            portrait.save(
+                destination / f"{source.stem}.webp", quality=88, icc_profile=image.info.get("icc_profile", b"")
+            )
 
 
 def extract_video_id(url):
