@@ -1,6 +1,24 @@
 const FlexSearch = require('flexsearch');
 const { Document } = FlexSearch;
 
+async function indexInSlices(index, data) {
+  // Schedule one continuation per slice. Starting the timer before doing
+  // the work lets the browser's minimum timer delay overlap indexing.
+  const sliceMs = 12;
+  let i = 0;
+  while (i < data.length) {
+    const resume = new Promise((resolve) => { setTimeout(resolve, 0); });
+    const deadline = performance.now() + sliceMs;
+    do {
+      index.add(data[i]);
+      i += 1;
+    } while (i < data.length && performance.now() < deadline);
+    // Each slice must yield before starting the next one.
+    // eslint-disable-next-line no-await-in-loop
+    if (i < data.length) await resume;
+  }
+}
+
 module.exports = class AttackIndex {
     /**
      * Creates a new AttackIndex instance.
@@ -111,11 +129,10 @@ module.exports = class AttackIndex {
      * Adds an array of data objects to the FlexSearch index in bulk.
      *
      * @param {Object[]} data - An array of data objects to be added to the FlexSearch index.
-     * @returns {Promise<void>[]} - A promise that resolves when all data objects have been added to the FlexSearch index.
+     * @returns {Promise<void>} Resolves after all documents have been indexed.
      */
     async addBulk(data) {
-        const promises = data.map(async (item) => await this.index.addAsync(item));
-        await Promise.all(promises);
+        await indexInSlices(this.index, data);
     }
 
     async import(key, data) {

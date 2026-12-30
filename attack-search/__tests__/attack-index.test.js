@@ -90,6 +90,38 @@ describe('AttackIndex', () => {
         expect(results).toEqual(expectedResult);
     });
 
+    describe('bulk indexing across time slices', () => {
+        beforeEach(() => {
+            // End the first slice immediately after the first document.
+            jest.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(100);
+        });
+
+        afterEach(() => {
+            jest.restoreAllMocks();
+        });
+
+        test('yields once before continuing in order', async () => {
+            const add = jest.spyOn(attackIndex.index, 'add');
+            const timer = jest.spyOn(globalThis, 'setTimeout');
+
+            const pending = attackIndex.addBulk(data);
+            expect(add).toHaveBeenCalledTimes(1);
+            expect(timer.mock.calls.filter(([, delay]) => delay === 0)).toHaveLength(1);
+            await pending;
+
+            expect(add.mock.calls.map(([doc]) => doc)).toEqual(data);
+        });
+
+        test('rejects an indexing failure after yielding and stops processing', async () => {
+            const add = jest.spyOn(attackIndex.index, 'add')
+                .mockImplementationOnce(() => {})
+                .mockImplementationOnce(() => { throw new Error('index failure'); });
+
+            await expect(attackIndex.addBulk(data)).rejects.toThrow('index failure');
+            expect(add).toHaveBeenCalledTimes(2);
+        });
+    });
+
     test('Paginate FlexSearch responses', async () => {
         await attackIndex.addBulk(data);
 
