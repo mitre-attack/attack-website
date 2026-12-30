@@ -118,6 +118,21 @@ describe('SearchService', () => {
 
     });
 
+    test('does not render stale results after a query is superseded during document reads', async () => {
+        let current = true;
+        searchService.attackIndex.search = jest.fn().mockResolvedValue([{ field: 'title', result: [1] }]);
+        searchService.resolveSearchResults = jest.fn(async positions => {
+            current = false;
+            return positions.map(() => data[0]);
+        });
+
+        await searchService.query('machine', () => current);
+
+        expect(searchService.resolveSearchResults).toHaveBeenCalled();
+        expect(searchService.allSearchResults).toEqual([]);
+        expect(searchService.render_container.append).not.toHaveBeenCalled();
+    });
+
     test('Keeps only exact ATT&CK ID matches and references, with the object first', async () => {
         const documents = {
             1: {

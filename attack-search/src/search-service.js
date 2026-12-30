@@ -276,8 +276,9 @@ module.exports = class SearchService {
    * @async
    * @function
    * @param {string} query - The raw search query string.
+   * @param {Function} [isCurrent] - Whether this input still belongs to the active search session.
    */
-  async query(query) {
+  async query(query, isCurrent = () => true) {
     this.currentPage = 1;
     this.#cleanTheQuery(query);
     this.render_container.html('');
@@ -292,6 +293,7 @@ module.exports = class SearchService {
     }
 
     const results = await this.attackIndex.search(this.currentQuery.clean, ["title", "content"], this.maxSearchResults);
+    if (!isCurrent()) return;
     console.debug('search index results: ', results);
 
     /**
@@ -313,7 +315,9 @@ module.exports = class SearchService {
      *     ]
      */
 
-    this.allSearchResults = this.#filterAndPromoteExactAttackIdMatches(await this.#setSearchResults(results));
+    const documents = await this.#setSearchResults(results);
+    if (!isCurrent()) return;
+    this.allSearchResults = this.#filterAndPromoteExactAttackIdMatches(documents);
     this.#renderFilteredSearchResults();
   }
 

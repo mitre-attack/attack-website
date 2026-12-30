@@ -26,6 +26,7 @@ const mockJquery = jest.fn((selector) => {
     prop: jest.fn(() => api),
     removeClass: jest.fn(() => api),
     show: jest.fn(() => api),
+    text: jest.fn(() => api),
     toggle: jest.fn(() => api),
     toggleClass: jest.fn(() => api),
     val: jest.fn(() => ''),
@@ -51,6 +52,21 @@ console.debug = jest.fn();
 console.error = jest.fn();
 
 describe('search event bindings', () => {
+  let service;
+  let loadSearchDocuments;
+  let cacheKey;
+  let cachedBuildId;
+
+  function openSearch() {
+    handlerForSelector('#search-button')();
+  }
+
+  function type(query) {
+    handlerForSelector('#search-input')({ target: { value: query } });
+  }
+
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+
   beforeEach(() => {
     jest.resetModules();
     mockJqueryCalls.length = 0;
@@ -62,7 +78,27 @@ describe('search event bindings', () => {
       removeItem: jest.fn(),
       setItem: jest.fn(),
     };
-    global.window = {};
+    global.window = { indexedDB: {} };
+    const { searchCacheCompatibilityVersion, searchCacheSchemaVersion } = require('../src/settings');
+    const version = `${searchCacheSchemaVersion}-${searchCacheCompatibilityVersion}`;
+    cacheKey = `saved_uuid_search_schema_${version}`;
+    cachedBuildId = `${global.build_uuid}-search-${version}`;
+    service = {
+      clearSession: jest.fn(),
+      db: { indexeddb: { delete: jest.fn().mockResolvedValue(undefined) } },
+      initializeAsync: jest.fn().mockResolvedValue(undefined),
+      query: jest.fn(),
+      toggleFilterDropdown: jest.fn(),
+      toggleDomain: jest.fn(),
+    };
+    loadSearchDocuments = jest.fn().mockResolvedValue([{ id: 1 }]);
+    jest.doMock('../src/search-loader.js', () => ({ loadSearchDocuments }));
+    jest.doMock('../src/search-service.js', () => jest.fn(() => service));
+    jest.doMock('../src/debouncer.js', () => class {
+      debounce(callback) {
+        callback();
+      }
+    });
   });
 
   afterEach(() => {
@@ -83,65 +119,130 @@ describe('search event bindings', () => {
     expect(eventsForSelector('[data-search-filter-reset]')).toContain('touchend');
   });
 
-  test('search cache key includes the serialized index compatibility version', () => {
-    const { searchCacheCompatibilityVersion, searchCacheSchemaVersion } = require('../src/settings');
-
+  test('leaves search data and storage untouched until the first open', async () => {
     require('../src/index');
+    await settle();
 
-    expect(global.localStorage.getItem).toHaveBeenCalledWith(
-      `saved_uuid_search_schema_${searchCacheSchemaVersion}-${searchCacheCompatibilityVersion}`,
-    );
+    expect(global.localStorage.getItem).not.toHaveBeenCalled();
+    expect(loadSearchDocuments).not.toHaveBeenCalled();
+    expect(require('../src/search-service')).not.toHaveBeenCalled();
+    expect(mockJqueryApis['#search-parsing-icon'].show).not.toHaveBeenCalled();
+
+    openSearch();
+    await settle();
+
+    expect(global.localStorage.getItem).toHaveBeenCalledWith(cacheKey);
+    expect(loadSearchDocuments).toHaveBeenCalledTimes(1);
+    expect(service.initializeAsync).toHaveBeenCalledWith([{ id: 1 }]);
+    expect(global.localStorage.setItem).toHaveBeenCalledWith(cacheKey, cachedBuildId);
   });
 
-  test('dropdown toggles open before the search service is initialized', () => {
+  test('restores a compatible cached index only once across sessions', async () => {
+    global.localStorage.getItem.mockReturnValue(cachedBuildId);
     require('../src/index');
+    expect(service.initializeAsync).not.toHaveBeenCalled();
 
-    const handler = handlerForSelector('[data-search-filter-dropdown-toggle]');
-    handler({
-      currentTarget: { dataset: { searchFilterDropdownToggle: 'core' } },
+    openSearch();
+    await settle();
+    handlerForSelector('#close-search-icon')();
+    openSearch();
+    type('data');
+    await settle();
+
+    expect(loadSearchDocuments).not.toHaveBeenCalled();
+    expect(service.initializeAsync).toHaveBeenCalledTimes(1);
+    expect(service.initializeAsync).toHaveBeenCalledWith(null);
+    expect(service.query).toHaveBeenCalledWith('data', expect.any(Function));
+  });
+
+  test('keeps filters active and runs only the latest input while a shared download finishes', async () => {
+    let finish;
+    loadSearchDocuments.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    require('../src/index');
+    openSearch();
+    type('closed');
+    handlerForSelector('#close-search-icon')();
+    openSearch();
+    handlerForSelector('[data-search-filter-dropdown-toggle]')({
+      currentTarget: { dataset: { searchFilterDropdownToggle: 'domains' } },
       stopPropagation: jest.fn(),
       type: 'click',
     });
+    handlerForSelector('[data-search-filter-domain]')({
+      currentTarget: { dataset: { searchFilterDomain: 'mobile' } },
+      stopPropagation: jest.fn(),
+      type: 'change',
+    });
+    expect(service.toggleFilterDropdown).toHaveBeenCalledWith('domains');
+    expect(service.toggleDomain).toHaveBeenCalledWith('mobile');
+    service.clearSession.mockClear();
+    type('win');
+    type('windows');
+    expect(service.query).not.toHaveBeenCalled();
+    expect(mockJqueryApis['#search-parsing-icon'].show).toHaveBeenCalledTimes(1);
 
-    expect(mockJqueryApis['[data-search-filter-dropdown-toggle="core"]'].toggleClass)
-      .toHaveBeenCalledWith('open', true);
-    expect(mockJqueryApis['[data-search-filter-dropdown-toggle="core"]'].attr)
-      .toHaveBeenCalledWith('aria-expanded', 'true');
-    expect(mockJqueryApis['[data-search-filter-dropdown="core"]'].toggle)
-      .toHaveBeenCalledWith(true);
-    expect(mockJqueryApis['[data-search-filter-dropdown="core"]'].attr)
-      .toHaveBeenCalledWith('aria-hidden', 'false');
+    finish([{ id: 1 }]);
+    await settle();
+
+    expect(loadSearchDocuments).toHaveBeenCalledTimes(1);
+    expect(service.clearSession).not.toHaveBeenCalled();
+    expect(service.query).toHaveBeenCalledTimes(1);
+    expect(service.query).toHaveBeenCalledWith('windows', expect.any(Function));
+    expect(mockJqueryApis['#search-parsing-icon'].hide).toHaveBeenCalledTimes(1);
+    const isCurrent = service.query.mock.calls[0][1];
+    expect(isCurrent()).toBe(true);
+    handlerForSelector('#close-search-icon')();
+    expect(isCurrent()).toBe(false);
   });
 
-  test('a failed index build stops search from waiting for an index that never arrives', async () => {
-    await loadIndexWithAFailingColdStart();
-
-    const parsingIcon = mockJqueryApis['#search-parsing-icon'];
-    parsingIcon.show.mockClear();
-    parsingIcon.hide.mockClear();
-
-    handlerForSelector('#search-input')({ target: { value: 'mimikatz' } });
-
-    // Before the fix `search` looped on the loaded flag, so it showed the parsing icon on
-    // its first pass and kept doing so every 100ms for as long as the page stayed open.
-    expect(parsingIcon.show).not.toHaveBeenCalled();
-    expect(parsingIcon.hide).toHaveBeenCalled();
+  test('closing while the index builds discards pending input even after reopening', async () => {
+    require('../src/index');
+    openSearch();
+    type('closed');
+    handlerForSelector('#close-search-icon')();
+    openSearch();
+    await settle();
+    expect(service.query).not.toHaveBeenCalled();
+    expect(service.initializeAsync).toHaveBeenCalledTimes(1);
   });
 
-  test('a failed restore from the cache is not reported as a successful load', async () => {
-    const { cacheKey, deleteCachedDatabase } = await loadIndexWithAFailingWarmRestore();
+  test('an unavailable IndexedDB produces an explanation inside the overlay', () => {
+    global.window = {};
+    require('../src/index');
+    openSearch();
+    expect(mockJqueryApis['#search-results-footer'].text).toHaveBeenCalledWith(expect.stringContaining('IndexedDB'));
+    expect(mockJqueryApis['#search-body'].show).toHaveBeenCalled();
+    expect(loadSearchDocuments).not.toHaveBeenCalled();
+  });
 
-    // The catch used to set the loaded flag false and the finally set it straight back to
-    // true, so `search` went on to query an index that was never populated.
+  test('a failed restore invalidates the cache instead of querying an empty index', async () => {
+    global.localStorage.getItem.mockReturnValue(cachedBuildId);
+    service.initializeAsync.mockRejectedValue(new Error('cached index is unreadable'));
+    require('../src/index');
+    openSearch();
+    type('windows');
+    await settle();
+
+    expect(service.query).not.toHaveBeenCalled();
     expect(mockJqueryApis['#search-input'].prop).toHaveBeenCalledWith('disabled', true);
     expect(mockJqueryApis['#search-icon'].addClass).toHaveBeenCalledWith('error-icon');
     expect(global.localStorage.removeItem).toHaveBeenCalledWith(cacheKey);
-    expect(deleteCachedDatabase).toHaveBeenCalledTimes(1);
+    expect(service.db.indexeddb.delete).toHaveBeenCalledTimes(1);
   });
 
-  test('a failed index build puts the search controls into their unavailable state', async () => {
-    await loadIndexWithAFailingColdStart();
+  test('a failed download stops pending searches and shows a reload message', async () => {
+    loadSearchDocuments.mockRejectedValue(new Error('documents unavailable'));
+    require('../src/index');
+    openSearch();
+    type('windows');
+    await settle();
 
+    expect(mockJqueryApis['#search-parsing-icon'].hide).toHaveBeenCalledTimes(1);
+    expect(service.query).not.toHaveBeenCalled();
+    expect(service.initializeAsync).not.toHaveBeenCalled();
+    expect(global.localStorage.setItem).not.toHaveBeenCalled();
+    expect(mockJqueryApis['#search-results-footer'].text).toHaveBeenCalledWith(expect.stringContaining('Reload'));
+    expect(mockJqueryApis['#search-body'].show).toHaveBeenCalled();
     expect(mockJqueryApis['#search-input'].prop).toHaveBeenCalledWith('disabled', true);
     expect(mockJqueryApis['#search-button'].prop).toHaveBeenCalledWith('disabled', true);
     expect(mockJqueryApis['#search-icon'].removeClass).toHaveBeenCalledWith('search-icon');
@@ -150,51 +251,6 @@ describe('search event bindings', () => {
       .toHaveBeenCalledWith('title', expect.stringContaining('search index could not be built'));
   });
 });
-
-// Load the module on the cold-start path with the document fetch failing, and run the
-// debouncer straight through so the input handler reaches `search` without a timer.
-async function loadIndexWithAFailingColdStart() {
-  global.window = { indexedDB: {} };
-  global.localStorage.getItem.mockReturnValue(null);
-
-  jest.doMock('../src/search-loader.js', () => ({
-    loadSearchDocuments: () => Promise.reject(new Error('documents unavailable')),
-  }));
-  jest.doMock('../src/debouncer.js', () => class {
-    debounce(callback) {
-      callback();
-    }
-  });
-
-  require('../src/index');
-  await new Promise(resolve => setImmediate(resolve));
-}
-
-// Load the module on the cached path, with restoring the index from IndexedDB failing.
-async function loadIndexWithAFailingWarmRestore() {
-  const { searchCacheCompatibilityVersion, searchCacheSchemaVersion } = require('../src/settings');
-  const version = `${searchCacheSchemaVersion}-${searchCacheCompatibilityVersion}`;
-  const cacheKey = `saved_uuid_search_schema_${version}`;
-  const deleteCachedDatabase = jest.fn(() => Promise.resolve());
-
-  global.window = { indexedDB: {} };
-  global.localStorage.getItem.mockReturnValue(`${global.build_uuid}-search-${version}`);
-
-  jest.doMock('../src/search-service.js', () => class {
-    constructor() {
-      this.db = { indexeddb: { delete: deleteCachedDatabase } };
-    }
-
-    initializeAsync() {
-      return Promise.reject(new Error('cached index is unreadable'));
-    }
-  });
-
-  require('../src/index');
-  await new Promise(resolve => setImmediate(resolve));
-
-  return { cacheKey, deleteCachedDatabase };
-}
 
 function eventsForSelector(selector) {
   return mockJqueryCalls

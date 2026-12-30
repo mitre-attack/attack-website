@@ -23,6 +23,7 @@ const { loadSearchDocuments } = require('./search-loader.js');
 // Import required components
 const {
   searchBody,
+  searchResultsFooter,
   searchOverlay,
   searchInput,
   searchParsingIcon,
@@ -34,69 +35,14 @@ const {
 const searchCacheVersion = `${searchCacheSchemaVersion}-${searchCacheCompatibilityVersion}`;
 const searchCacheKey = `saved_uuid_search_schema_${searchCacheVersion}`;
 let searchService;
-let openFilterDropdownKey = null;
-
-const setFilterDropdownOpenState = function (dropdownKey, isOpen) {
-  const toggle = $(`[data-search-filter-dropdown-toggle="${dropdownKey}"]`);
-  const dropdown = $(`[data-search-filter-dropdown="${dropdownKey}"]`);
-
-  toggle.toggleClass('open', isOpen);
-  toggle.attr('aria-expanded', isOpen.toString());
-  dropdown.toggle(isOpen);
-  dropdown.attr('aria-hidden', (!isOpen).toString());
-};
-
-const toggleFilterDropdown = function (dropdownKey) {
-  if (searchService) {
-    searchService.toggleFilterDropdown(dropdownKey);
-    return;
-  }
-
-  const previousDropdownKey = openFilterDropdownKey;
-  const isOpening = previousDropdownKey !== dropdownKey;
-
-  if (previousDropdownKey) setFilterDropdownOpenState(previousDropdownKey, false);
-  openFilterDropdownKey = isOpening ? dropdownKey : null;
-  if (openFilterDropdownKey) setFilterDropdownOpenState(openFilterDropdownKey, true);
-};
-
-const closeFilterDropdowns = function () {
-  if (searchService?.closeFilterDropdowns?.()) return true;
-  if (!openFilterDropdownKey) return false;
-
-  setFilterDropdownOpenState(openFilterDropdownKey, false);
-  openFilterDropdownKey = null;
-  return true;
-};
-
-// Open search overlay
-const openSearch = function () {
-  searchBody.hide();
-  searchOverlay.show();
-  searchOverlay.removeClass('hidden');
-  searchInput.focus();
-};
-
-// Close search overlay
-const closeSearch = function () {
-  searchInput.val('');
-  if (searchService) searchService.clearSession();
-  closeFilterDropdowns();
-  searchOverlay.hide();
-  searchOverlay.addClass('hidden');
-};
-
-// Variable to check if search service is loaded
-let searchServiceIsLoaded = false;
-
-// Set once the index cannot be built at all. Without it `search` waits for a flag that is
-// never going to flip and the parsing spinner runs for as long as the page is open.
-let searchServiceUnavailable = false;
+let searchReady;
+let inputVersion = 0;
 
 // Put the search controls into their unavailable state and explain why on hover.
 function markSearchUnavailable(reason) {
-  searchServiceUnavailable = true;
-  searchServiceIsLoaded = false;
+  searchResultsFooter.text(reason);
+  searchBody.show();
+  $('#search-filters :input').prop('disabled', true);
   searchInput.prop('disabled', true);
   searchButton.prop('disabled', true);
   searchIcon.removeClass('search-icon');
@@ -123,88 +69,54 @@ async function invalidateSearchCache() {
 
 const SEARCH_INDEX_FAILED_MESSAGE = 'The search index could not be built. Reload the page to try again.';
 
-// Initialize the search service
+// Start once on the first open. Create the service before fetching documents so filter
+// selections made while the index is loading also apply to the first query.
 async function initializeSearchService() {
-  console.debug('Initializing search service...');
-  searchParsingIcon.show();
-
-  const saved_uuid = localStorage.getItem(searchCacheKey);
-  const cachedBuildId = `${build_uuid}-search-${searchCacheVersion}`;
-  console.debug(`Retrieved the saved_uuid from localStorage: ${saved_uuid}`);
-
-  // Check if the browser supports IndexedDB. Search service can only work in environments that support IndexedDB.
-  if ('indexedDB' in window) {
-    // Verify if the buildUUID is already cached in LocalStorage. This check is performed to determine if the search
-    // service has been initialized. Each website build instance possesses a unique buildUUID, preventing different
-    // website builds from sharing the same search index.
-    if (saved_uuid && saved_uuid === cachedBuildId) {
-      // Restore search service from IndexedDB
-      try {
-        console.debug('Initializing SearchService (assume documents already cached)...');
-        searchService = new SearchService('search-results', saved_uuid);
-        await searchService.initializeAsync(null); // Passing null will instruct the search service to attempt
-        // restoring itself from the IndexedDB
-        console.debug('SearchService is initialized.');
-        searchServiceIsLoaded = true;
-      } catch (error) {
-        console.error('Failed to initialize SearchService:', error);
-        markSearchUnavailable(SEARCH_INDEX_FAILED_MESSAGE);
-        await invalidateSearchCache();
-      } finally {
-        searchParsingIcon.hide();
-      }
-    }
-    else {
-      // Initialize search service from scratch
-      console.debug('Documents not cached yet.');
-
-      const baseUrl = `${baseURL}/search/`;
-      loadSearchDocuments(baseUrl, searchFilePaths, $.getJSON)
-        .then(combinedData => {
-          searchService = new SearchService('search-results', cachedBuildId);
-          return searchService.initializeAsync(combinedData);
-        })
-        .then(() => {
-          localStorage.setItem(searchCacheKey, cachedBuildId);
-          localStorage.removeItem('saved_uuid');
-          console.debug('SearchService is initialized.');
-          searchParsingIcon.hide();
-          searchServiceIsLoaded = true;
-        })
-        .catch(error => {
-          console.error('Failed to initialize SearchService:', error);
-          searchParsingIcon.hide();
-          markSearchUnavailable(SEARCH_INDEX_FAILED_MESSAGE);
-        });
-    }
+  if (!('indexedDB' in window)) {
+    markSearchUnavailable('Search requires a browser with IndexedDB support.');
+    return null;
   }
-  else {
-    // Disable the search button and display an error icon with a hover effect that displays a message/explanation
-    console.error('Search is only available in browsers that support IndexedDB. Please try using Firefox, Chrome, Safari, or another browser that supports IndexedDB.');
-    markSearchUnavailable('To use the search feature, please make sure your browser supports IndexedDB. If not, consider upgrading your browser or switching to a supported browser such as Firefox, Chrome, or Safari.');
+
+  searchParsingIcon.show();
+  let restoring = false;
+  try {
+    const cachedBuildId = `${build_uuid}-search-${searchCacheVersion}`;
+    restoring = localStorage.getItem(searchCacheKey) === cachedBuildId;
+    searchService = new SearchService('search-results', cachedBuildId);
+    searchService.clearSession();
+
+    const documents = restoring ? null : await loadSearchDocuments(`${baseURL}/search/`, searchFilePaths, $.getJSON);
+    await searchService.initializeAsync(documents);
+    if (!restoring) {
+      localStorage.setItem(searchCacheKey, cachedBuildId);
+      localStorage.removeItem('saved_uuid');
+    }
+    return searchService;
+  } catch (error) {
+    console.error('Failed to initialize SearchService:', error);
+    markSearchUnavailable(SEARCH_INDEX_FAILED_MESSAGE);
+    if (restoring) await invalidateSearchCache();
+    return null;
+  } finally {
+    searchParsingIcon.hide();
   }
 }
 
-// Perform a search using the search service
-const search = async function (query) {
-  console.debug(`search -> Received search query: ${query}`);
+function openSearch() {
+  searchBody.hide();
+  searchOverlay.show();
+  searchOverlay.removeClass('hidden');
+  searchInput.focus();
+  if (!searchReady) searchReady = initializeSearchService();
+}
 
-  // Wait until the search service is loaded, or until we know it never will be.
-  while (!searchServiceIsLoaded && !searchServiceUnavailable) {
-    console.debug('search -> search index is not loaded...');
-    searchParsingIcon.show();
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-
-  if (searchServiceUnavailable) {
-    searchParsingIcon.hide();
-    return;
-  }
-
-  console.debug(`Executing search: ${query}`);
-  await searchService.query(query);
-  searchParsingIcon.hide();
-};
+function closeSearch() {
+  inputVersion += 1;
+  searchInput.val('');
+  searchService?.clearSession();
+  searchOverlay.hide();
+  searchOverlay.addClass('hidden');
+}
 
 // Instantiate a debouncer
 const debounce = new Debouncer(300);
@@ -231,7 +143,7 @@ searchOverlay.on('click', function (e) {
 });
 $(document).keyup((e) => {
   if (e.key !== 'Escape') return;
-  if (closeFilterDropdowns()) return;
+  if (searchService?.closeFilterDropdowns()) return;
   closeSearch();
 });
 
@@ -243,16 +155,19 @@ searchButton.on('click', openSearch);
 
 // Set up event handler for search input
 searchInput.on('input', (e) => {
-  console.log(`Executing search on input: ${e.target.value}`);
-  debounce.debounce(() => {
-    console.log(`debounce callback: ${e.target.value}`);
-    search(e.target.value);
+  inputVersion += 1;
+  const version = inputVersion;
+  const query = e.target.value;
+  const isCurrent = () => version === inputVersion;
+  debounce.debounce(async () => {
+    const service = await searchReady;
+    if (service && isCurrent()) await service.query(query, isCurrent);
   });
 });
 
 $('[data-search-filter-dropdown-toggle]').on('touchend click', (e) => {
   if (!shouldHandleActivation(e)) return;
-  toggleFilterDropdown($(e.currentTarget).data('search-filter-dropdown-toggle'));
+  searchService?.toggleFilterDropdown($(e.currentTarget).data('search-filter-dropdown-toggle'));
 });
 
 $('[data-search-filter-dropdown]').on('touchend click', (e) => {
@@ -260,7 +175,7 @@ $('[data-search-filter-dropdown]').on('touchend click', (e) => {
 });
 
 $(document).on('touchend click', () => {
-  closeFilterDropdowns();
+  searchService?.closeFilterDropdowns();
 });
 
 $('[data-search-filter-page-type]').on('touchend change', (e) => {
@@ -318,9 +233,3 @@ if (typeof String.prototype.endsWith !== 'function') {
     return this.indexOf(suffix, this.length - suffix.length) !== -1;
   };
 }
-
-// Log that search module is loaded
-console.debug('search module is loaded.');
-
-// Initialize the search service when the module loads
-initializeSearchService();

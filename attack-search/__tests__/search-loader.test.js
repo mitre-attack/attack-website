@@ -18,6 +18,13 @@ describe('search loader', () => {
     await expect(loadSearchDocuments('/search/', ['misc.json'], getJSON)).rejects.toThrow('No search index files');
   });
 
+  test('rejects a partial download when a connection drops', async () => {
+    const getJSON = jest.fn().mockResolvedValueOnce([{ id: 1 }]).mockRejectedValueOnce({ status: 0 });
+
+    await expect(loadSearchDocuments('/search/', ['techniques.json', 'misc.json'], getJSON))
+      .rejects.toEqual({ status: 0 });
+  });
+
   test('fails malformed existing search files', async () => {
     const getJSON = jest.fn(() => Promise.reject(new SyntaxError('Unexpected token')));
 

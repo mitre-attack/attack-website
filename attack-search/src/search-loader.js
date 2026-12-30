@@ -1,5 +1,6 @@
 function isMissingSearchIndexError(error) {
-  return error?.status === 404 || error?.status === 0;
+  // A transport failure (status 0) must not turn a partial download into a valid cached index.
+  return error?.status === 404;
 }
 
 async function loadSearchDocuments(baseUrl, searchFilePaths, getJSON) {
