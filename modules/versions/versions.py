@@ -199,7 +199,7 @@ def deploy_previous_version(version_data):
 
 def install_archive_sidebar(version_path: str) -> None:
     """Install the sidebar loader for the dynamic menus shipped with v14–v19."""
-    source = Path(__file__).parent / "assets" / "sidebar-load-all.js"
+    source = Path(__file__).parent / "assets" / "sidebar-load-archive.js"
     destination = Path(version_path) / "theme" / "scripts" / "sidebar-load-all.js"
     shutil.copyfile(source, destination)
 

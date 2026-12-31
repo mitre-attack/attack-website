@@ -1,3 +1,7 @@
+function updateSidebarVisibility(query) {
+    $('#sidebar-collapse').collapse(query.matches ? 'hide' : 'show');
+}
+
 let mod_name = window.location.pathname.split("/");
 let mod_entry;
 if (mod_name[1] === 'versions' && mod_name.length > 4){
@@ -9,6 +13,14 @@ else{
 if (mod_name.includes('contact')){
     mod_entry = "/" + "resources/sidebar-resources"
 }
+// Fetch the script alongside the menu. Scripts inside a jQuery .load() fragment
+// would otherwise be fetched synchronously on the main thread.
+const navigationScript = document.getElementById("sidebars") && $.ajax({
+    url: new URL("navigation.js", document.currentScript.src).href,
+    dataType: "script",
+    cache: true
+});
+
 $("#sidebars").load(`${mod_entry}/`, function() {
     let old_winlocation = window.location.href;
     if (old_winlocation.includes('tour')){
@@ -35,18 +47,9 @@ $("#sidebars").load(`${mod_entry}/`, function() {
         $(element.parentNode).addClass("active");
     }});
 
-    //This code is for creating a collapsable sidebar for the mobile view
     let mediaQuery = window.matchMedia('(max-width: 74.938rem)')
-    function mobileSidenav(e) {
-        if (e.matches) {
-            $('#sidebar-collapse').collapse('hide')
-        }
-        else{
-            $('#sidebar-collapse').collapse('show')
-        }
-    }
-    $(document).ready(function() {
-        mobileSidenav(mediaQuery)
+    function positionSidebar() {
+        updateSidebarVisibility(mediaQuery)
         let sidenav = $(".sidenav-list");
         let sidenav_active_elements = $(".sidenav .active");
         if (sidenav_active_elements.length > 0) setTimeout(() => { //setTimeout gives bootstrap time to execute first
@@ -56,7 +59,14 @@ $("#sidebars").load(`${mod_entry}/`, function() {
             }
             sidenav[0].scrollTop = offsetValue - 100;
         });
+    }
+
+    navigationScript.always(function() {
+        if (typeof initializeNavigation === "function") {
+            $(initializeNavigation);
+        }
+        $(positionSidebar);
     });
 
-    mediaQuery.addEventListener('change', mobileSidenav)
+    mediaQuery.addEventListener('change', updateSidebarVisibility)
 });

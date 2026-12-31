@@ -1,4 +1,4 @@
-$(document).ready(function () { 
+function initializeNavigation() {
 
     let active_id = ""
 
@@ -89,4 +89,9 @@ $(document).ready(function () {
         console.log("removed class");
     });
 
-});
+}
+
+// Pages with inline navigation already have the menu at document ready.
+if (!document.getElementById("sidebars")) {
+    $(initializeNavigation);
+}
