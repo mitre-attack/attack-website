@@ -1,6 +1,12 @@
 const AttackIndex = require('./attack-index');
 const bucket = require('./bucket');
 
+// FlexSearch uses UTF-16 code-unit order for contextual keys, independent of the user's locale.
+function compareTokens(left, right) {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
 async function loadCatalog(base, filename) {
   async function read(file) {
     const response = await fetch(`${base}search/parts/${file}`, { cache: 'force-cache' });
@@ -39,7 +45,7 @@ async function loadCatalog(base, filename) {
       // Import only the rows used by this query into an isolated index.
       const content = new AttackIndex();
       const words = content.index.index.get('content').encoder.encode(query, false);
-      const pairs = words.slice(1).map((word, i) => [word, words[i]].sort()[1]);
+      const pairs = words.slice(1).map((word, i) => [word, words[i]].sort(compareTokens)[1]);
       const key = pairs.length ? 'content.1.ctx' : 'content.1.map';
       const wanted = new Set(pairs.length ? pairs : words);
       const names = new Set([...wanted].map((word) => bucket(key, word)));
