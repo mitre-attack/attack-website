@@ -724,7 +724,9 @@ class Game {
   gameLoop = () => {
     this.update();
     this.draw();
-    if (!this.state.gameOver) {
+    // Let effects finish on a paused board, then wait for input to resume.
+    const { particles, fireworks } = this.particleSystem;
+    if (!this.state.gameOver && (!this.state.gamePaused || particles.length || fireworks.length)) {
       this.animationId = requestAnimationFrame(this.gameLoop);
     }
   };
@@ -1358,6 +1360,8 @@ class Game {
   };
 
   handleThemeChangeClick = (e) => {
+    // The Randomize button is only visible on the start screen.
+    if (this.state.gameStarted) return;
     const rect = this.board.context.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
