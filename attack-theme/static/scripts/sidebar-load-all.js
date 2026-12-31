@@ -1,3 +1,7 @@
+function updateSidebarVisibility(query) {
+    $('#sidebar-collapse').collapse(query.matches ? 'hide' : 'show');
+}
+
 let mod_name = window.location.pathname.split("/");
 let mod_entry;
 if (mod_name[1] === 'versions' && mod_name.length > 4){
@@ -43,18 +47,9 @@ $("#sidebars").load(`${mod_entry}/`, function() {
         $(element.parentNode).addClass("active");
     }});
 
-    //This code is for creating a collapsable sidebar for the mobile view
     let mediaQuery = window.matchMedia('(max-width: 74.938rem)')
-    function mobileSidenav(e) {
-        if (e.matches) {
-            $('#sidebar-collapse').collapse('hide')
-        }
-        else{
-            $('#sidebar-collapse').collapse('show')
-        }
-    }
     function positionSidebar() {
-        mobileSidenav(mediaQuery)
+        updateSidebarVisibility(mediaQuery)
         let sidenav = $(".sidenav-list");
         let sidenav_active_elements = $(".sidenav .active");
         if (sidenav_active_elements.length > 0) setTimeout(() => { //setTimeout gives bootstrap time to execute first
@@ -73,5 +68,5 @@ $("#sidebars").load(`${mod_entry}/`, function() {
         $(positionSidebar);
     });
 
-    mediaQuery.addEventListener('change', mobileSidenav)
+    mediaQuery.addEventListener('change', updateSidebarVisibility)
 });
