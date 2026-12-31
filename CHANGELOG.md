@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+### Performance
+
 * Prebuild the search index and load title matches before full-text results.
+
+### Bug Fixes
+
+* Keep sidebar navigation within the selected ATT&CK version on archived pages.
 
 ## v5.2.2 (2026-12-22)
 

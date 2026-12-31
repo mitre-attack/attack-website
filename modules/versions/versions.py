@@ -192,7 +192,16 @@ def deploy_previous_version(version_data):
         logger.warning(f"{version_name}: download failed, falling back to git archive")
         create_version_archive(version_data=version_data, output_dir=archive_dir)
     extract_tar_gz(archive_path=archive_path, dest_path=dest_path)
+    if vpath in {"v14", "v15", "v16", "v17", "v18", "v19"}:
+        install_archive_sidebar(dest_path)
     add_archive_theme(dest_path)
+
+
+def install_archive_sidebar(version_path: str) -> None:
+    """Install the sidebar loader for the dynamic menus shipped with v14–v19."""
+    source = Path(__file__).parent / "assets" / "sidebar-load-archive.js"
+    destination = Path(version_path) / "theme" / "scripts" / "sidebar-load-all.js"
+    shutil.copyfile(source, destination)
 
 
 def add_archive_theme(version_path: str) -> None:
