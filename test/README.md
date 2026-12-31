@@ -65,3 +65,16 @@ Ensure that the script has execute permissions. If needed, you can add execute p
 ```shell
 chmod +x run_test.sh
 ```
+
+## Archived sidebars
+
+With the versions extra enabled, open `/versions/v19/techniques/T1059/` in a
+fresh browser session. Check the Network panel for
+`/versions/v19/techniques/sidebar-techniques/` and
+`/versions/v19/theme/scripts/navigation.js`. The active technique should be
+visible in an expanded menu. Follow another technique in the sidebar and
+confirm that the URL still starts with `/versions/v19/`.
+
+Repeat with v14 and the current version permalink to cover both historical and
+newly generated loaders. On `/techniques/T1059/`, the menu and navigation
+script should still load without a version prefix.

@@ -1,5 +1,11 @@
 # Website Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+* Keep sidebar navigation within the selected ATT&CK version on archived pages.
+
 ## v5.2.2 (2026-12-22)
 
 ### Features
