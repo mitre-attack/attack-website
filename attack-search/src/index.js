@@ -16,6 +16,7 @@ const {
   searchCacheSchemaVersion,
   searchFilePaths,
 } = require('./settings.js');
+const loadCatalog = require('./prebuilt');
 const Debouncer = require('./debouncer.js');
 const SearchService = require('./search-service.js');
 const { loadSearchDocuments } = require('./search-loader.js');
@@ -34,6 +35,34 @@ const {
 const searchCacheVersion = `${searchCacheSchemaVersion}-${searchCacheCompatibilityVersion}`;
 const searchCacheKey = `saved_uuid_search_schema_${searchCacheVersion}`;
 let searchService;
+let catalog;
+let ticket = 0;
+const prebuilt = window.search_catalog;
+
+function prepare() {
+  if (!catalog) {
+    catalog = loadCatalog(window.base_url, prebuilt).catch((error) => {
+      catalog = null;
+      throw error;
+    });
+  }
+  return catalog;
+}
+
+function prepareForSearch() {
+  const current = ticket;
+  prepare().then(() => {
+    if (ticket === current && !searchInput.val()) searchBody.hide();
+  }).catch((error) => {
+    if (ticket === current) searchService.showError(error, prepareForSearch);
+  });
+}
+
+function preload() {
+  // Speculative failures are retried on the next open or query.
+  prepare().catch(() => {});
+}
+
 let openFilterDropdownKey = null;
 
 const setFilterDropdownOpenState = function (dropdownKey, isOpen) {
@@ -75,10 +104,12 @@ const openSearch = function () {
   searchOverlay.show();
   searchOverlay.removeClass('hidden');
   searchInput.focus();
+  if (prebuilt) prepareForSearch();
 };
 
 // Close search overlay
 const closeSearch = function () {
+  ticket += 1;
   searchInput.val('');
   if (searchService) searchService.clearSession();
   closeFilterDropdowns();
@@ -207,7 +238,7 @@ const search = async function (query) {
 };
 
 // Instantiate a debouncer
-const debounce = new Debouncer(300);
+const debounce = new Debouncer(prebuilt ? 80 : 300);
 let lastTouchActivation = 0;
 
 const shouldHandleActivation = function (e) {
@@ -243,10 +274,22 @@ searchButton.on('click', openSearch);
 
 // Set up event handler for search input
 searchInput.on('input', (e) => {
-  console.log(`Executing search on input: ${e.target.value}`);
-  debounce.debounce(() => {
-    console.log(`debounce callback: ${e.target.value}`);
-    search(e.target.value);
+  ticket += 1;
+  const current = ticket;
+  const valid = () => ticket === current;
+  const query = e.target.value.trim();
+  debounce.debounce(async () => {
+    if (!valid()) return;
+    if (!prebuilt) {
+      await search(query);
+      return;
+    }
+    try {
+      const data = query ? await prepare() : null;
+      if (valid()) await searchService.queryPrebuilt(query, data, valid);
+    } catch (error) {
+      if (valid()) searchService.showError(error, () => searchInput.trigger('input'));
+    }
   });
 });
 
@@ -322,5 +365,15 @@ if (typeof String.prototype.endsWith !== 'function') {
 // Log that search module is loaded
 console.debug('search module is loaded.');
 
-// Initialize the search service when the module loads
-initializeSearchService();
+if (prebuilt) {
+  searchService = new SearchService('search-results', null, true);
+  if (!window.navigator?.connection?.saveData) {
+    window.addEventListener('load', () => {
+      if (window.requestIdleCallback) window.requestIdleCallback(preload);
+      else window.setTimeout(preload, 250);
+    });
+  }
+} else {
+  // Compatibility with existing output that only supplies the per-type JSON files.
+  initializeSearchService();
+}

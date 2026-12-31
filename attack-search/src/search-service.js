@@ -9,6 +9,7 @@ const AttackIndex = require('./attack-index.js');
 // eslint-disable-next-line import/extensions
 const {
   searchBody,
+  searchInput,
   searchResultsFooter,
   searchResultsPagination,
 } = require('./components.js');
@@ -74,7 +75,7 @@ module.exports = class SearchService {
    * @param {string} tag - The ID of the DOM element that will be used as the container for rendering search results.
    * @param {string} [buildId] - An optional build ID used as a part of the IndexedDB database name.
    */
-  constructor(tag, buildId) {
+  constructor(tag, buildId, prebuilt = false) {
 
     // 2* buffer is roughly the size of the result preview
     this.buffer = 200;
@@ -106,6 +107,9 @@ module.exports = class SearchService {
     if (this.render_container?.on) {
       this.render_container.on('click', '#clear-search-filters', () => this.resetFilters());
     }
+
+    this.renderVersion = 0;
+    if (prebuilt) return;
 
     /**
      * The following two IndexedDBWrapper instances initialize two IndexedDB tables. Each instance corresponds to one
@@ -266,6 +270,84 @@ module.exports = class SearchService {
     return docs
       .filter(doc => doc !== null && doc !== undefined)
       .map(doc => this.#normalizeDocumentMetadata(doc));
+  }
+
+  #setRetryState(active) {
+    this.awaitingRetry = active;
+    searchInput.prop('disabled', active);
+    $('#search-filters :input').prop('disabled', active);
+  }
+
+  showError(error, retry) {
+    this.renderVersion += 1;
+    if (!this.retained?.length) this.render_container.empty();
+    // eslint-disable-next-line no-console
+    console.error('Failed to load search data', error);
+    searchBody.show();
+    this.#clearResultsPagination();
+    this.#setRetryState(true);
+    searchResultsFooter.text('Search data could not be downloaded. Check your connection.')
+      .append('<button type="button" class="btn btn-primary" id="retry-search">Retry</button>');
+    const button = searchResultsFooter.find('#retry-search');
+    button.one('click', () => {
+      this.#setRetryState(false);
+      searchResultsFooter.text('Retrying search…');
+      searchInput.focus();
+      retry();
+    });
+    button.focus();
+  }
+
+  async queryPrebuilt(query, catalog, valid) {
+    this.valid = valid;
+    this.partial = false;
+    this.retained = null;
+    this.catalog = catalog;
+    this.renderVersion += 1;
+    this.#cleanTheQuery(query);
+    this.render_container.empty();
+    this.#clearResultsFooter();
+    this.allSearchResults = [];
+    this.searchResults = [];
+    if (!query) {
+      searchBody.hide();
+      this.#updateFilterControls();
+      return;
+    }
+    const { early, complete } = await catalog.find(this.currentQuery.clean);
+    if (!valid()) return;
+    this.partial = true;
+    this.allSearchResults = early;
+    this.#renderFilteredSearchResults();
+    const matches = await complete();
+    if (!valid()) return;
+    this.partial = false;
+    this.allSearchResults = this.#filterAndPromoteExactAttackIdMatches(matches);
+    this.#renderFilteredSearchResults();
+  }
+
+  async renderPrebuiltPage(page, version) {
+    if (this.partial) {
+      this.render_container.empty();
+      this.retained = page.map((doc) => doc.id);
+      if (page.length) this.#renderSearchResults(page.map((doc) => ({ ...doc, content: '' })));
+      searchBody.show();
+      searchResultsPagination.empty();
+      searchResultsFooter.text(page.length ? 'Title and ID matches. Searching full text…' : 'Searching full text…');
+      return;
+    }
+    // Keep early matches in place, including focus, if they still lead the filtered page.
+    const keep = this.retained?.every((id, i) => page[i]?.id === id) ? this.retained.length : 0;
+    const rest = await Promise.all(page.slice(keep).map((doc) => this.catalog.preview(doc.id)));
+    if (!this.valid() || version !== this.renderVersion) return;
+    this.retained = null;
+    if (keep) {
+      this.render_container.append(rest.map((doc) => this.#resultToHTML(doc)).join(''));
+      this.#renderResultsFooter();
+    } else {
+      this.render_container.empty();
+      this.#renderSearchResults(rest);
+    }
   }
 
   /**
@@ -602,6 +684,10 @@ module.exports = class SearchService {
    * Clears query-scoped search state and resets filters to the default all-selected state.
    */
   clearSession() {
+    if (this.awaitingRetry) this.#setRetryState(false);
+    this.renderVersion += 1;
+    this.catalog = null;
+    this.retained = null;
     this.currentQuery.clean = '';
     this.allSearchResults = [];
     this.searchResults = [];
@@ -704,11 +790,22 @@ module.exports = class SearchService {
   }
 
   #renderCurrentSearchResultPage() {
-    if (this.render_container?.html) this.render_container.html('');
+    if (!this.catalog && this.render_container?.html) this.render_container.html('');
     this.searchResults = this.applyFilters(this.allSearchResults);
     this.#updateFilterControls();
     const startIndex = (this.currentPage - 1) * this.pageLimit;
-    this.#renderSearchResults(this.searchResults.slice(startIndex, startIndex + this.pageLimit));
+    const page = this.searchResults.slice(startIndex, startIndex + this.pageLimit);
+    if (this.catalog) {
+      this.renderVersion += 1;
+      const version = this.renderVersion;
+      this.renderPrebuiltPage(page, version).catch((error) => {
+        if (this.valid() && version === this.renderVersion) {
+          this.showError(error, () => this.#renderCurrentSearchResultPage());
+        }
+      });
+    } else {
+      this.#renderSearchResults(page);
+    }
   }
 
   #matchesSelectedPageTypes(document) {
@@ -965,7 +1062,9 @@ module.exports = class SearchService {
     this.currentQuery.clean = query.trim();
 
     // build joined string
-    const joined = `(${this.currentQuery.clean.split(/\s+/).join('|')})`;
+    const terms = this.currentQuery.clean.split(/\s+/)
+      .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`));
+    const joined = `(${terms.join('|')})`;
     this.currentQuery.joined = new RegExp(joined, 'gi');
 
     // Build regex for each word

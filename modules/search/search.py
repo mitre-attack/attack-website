@@ -2,7 +2,9 @@ import html
 import json
 import os
 import re
+import subprocess
 from collections import defaultdict
+from pathlib import Path
 
 import bleach
 from loguru import logger
@@ -52,7 +54,7 @@ def generate_index():
             absolute_path = os.path.join(root, html_file)
             cleancontent, skipindex, title = clean(absolute_path)
 
-            path = absolute_path[6:]
+            path = "/" + Path(absolute_path).relative_to(site_config.web_directory).as_posix()
 
             if should_skip_search_path(path):
                 continue
@@ -84,6 +86,22 @@ def generate_index():
 
     for file_type, data in index_data.items():
         json.dump(data, open(os.path.join(searchable_pages, f"{file_type}.json"), mode="w", encoding="utf8"), indent=0)
+
+    # Use only this run's documents, even when a partial build left stale JSON files.
+    result = subprocess.run(
+        ["node", str(Path("attack-search/scripts/build-index.cjs").resolve())],
+        cwd=searchable_pages,
+        input=json.dumps(index_data),
+        text=True,
+        stdout=subprocess.PIPE,
+        check=True,
+    )
+    settings = os.path.join(site_config.web_directory, "theme", "scripts", "settings.js")
+    with open(settings, encoding="utf8") as source:
+        lines = [line for line in source if not line.startswith("var search_catalog = ")]
+    with open(settings, "w", encoding="utf8") as target:
+        target.writelines(lines)
+        target.write(f"var search_catalog = {json.dumps(result.stdout)};\n")
 
     if site_config.subdirectory:
         search_file_path = os.path.join(site_config.web_directory, "theme", "scripts", "search_bundle.js")

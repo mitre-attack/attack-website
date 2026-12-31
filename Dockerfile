@@ -75,7 +75,7 @@ ENV PELICAN_SITEURL=${PELICAN_SITEURL} \
     PYTHONUNBUFFERED=1
 
 RUN apt update \
-    && apt install -y --no-install-recommends ca-certificates curl git \
+    && apt install -y --no-install-recommends ca-certificates curl git libatomic1 libstdc++6 \
     && sh -ec "${ATTACK_WEBSITE_OS_CA_TRUST_SETUP_COMMAND}" \
     && rm -rf /var/lib/apt/lists/*
 
@@ -92,6 +92,9 @@ RUN python3 -m pip install --no-cache-dir wheel \
     && sh -ec "${ATTACK_WEBSITE_PYTHON_CA_TRUST_SETUP_COMMAND}"
 
 COPY . ./
+COPY --from=assets-build /usr/local/bin/node /usr/local/bin/node
+RUN node --version
+COPY --from=assets-build /src/attack-website/attack-search/node_modules/flexsearch attack-search/node_modules/flexsearch
 
 # Copy the complete staged asset set before Pelican renders and preserves the site.
 COPY --from=assets-build /src/attack-website/attack-theme/static/ attack-theme/static/

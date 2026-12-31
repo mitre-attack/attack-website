@@ -137,10 +137,21 @@ exists and don't copy files into the live site output.
 | `attack-theme/static/scripts/search_bundle.js` | Committed compiled asset |
 | `attack-theme/static/scripts/settings.js` | Ignored, generated for each site build |
 
-GitHub Pages installs Just and Python dependencies, then runs `just build-website`
-using the committed assets. It doesn't install npm dependencies, rebuild bundles,
-or compare them with regenerated output. You are responsible for committing
-up-to-date bundles.
+GitHub Pages installs Just, Python dependencies, Node and the production
+dependencies of `attack-search`. It uses the committed browser assets without
+recompiling them. Keep the browser bundle in sync with the index generator.
+
+The Python search module invokes `attack-search/scripts/build-index.cjs` after
+extracting the pages. It publishes content-hashed JSON files in `search/parts/`
+and records the catalog filename in the generated site's `settings.js`. Deploy
+these files together. A search-only rebuild needs a generated site, Node and
+`npm --prefix attack-search ci --omit=dev` (or the normal development install).
+
+The browser preloads titles and metadata at idle unless data saver is enabled.
+Typing fetches word or contextual partitions, ID references and visible previews.
+Search text stays in the browser, but request paths can reveal interests to the
+host or CDN. Uncached queries require connectivity. The supplied Nginx configs
+cache hashed files for a year. Other hosts control their own caching headers.
 
 Before generating the website, Just checks that all four staged assets exist and
 contain data. It doesn't check whether they match your source changes. The asset
