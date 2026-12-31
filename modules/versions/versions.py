@@ -193,28 +193,15 @@ def deploy_previous_version(version_data):
         create_version_archive(version_data=version_data, output_dir=archive_dir)
     extract_tar_gz(archive_path=archive_path, dest_path=dest_path)
     if vpath in {"v14", "v15", "v16", "v17", "v18", "v19"}:
-        fix_archive_sidebar(dest_path)
+        install_archive_sidebar(dest_path)
     add_archive_theme(dest_path)
 
 
-def fix_archive_sidebar(version_path: str) -> None:
-    """Use the extracted release's own menu and keep its version prefix for active-link matching."""
-    loader = Path(version_path) / "theme/scripts/sidebar-load-all.js"
-    script = loader.read_text(encoding="utf8")
-    # v14–v19 fetched live menus and stripped the version from the page URL to match their links.
-    live_menu = 'mod_entry = "/" + mod_name[3]'
-    archived_menu = 'mod_entry = "/versions/" + mod_name[2] + "/" + mod_name[3]'
-    strip_version = """    if (mod_name.includes('versions')){
-        let v_number = mod_name[2];
-        old_winlocation = old_winlocation.replace('/versions/'+ v_number,'');
-    }
-"""
-    if live_menu not in script or strip_version not in script:
-        raise ValueError(f"Unexpected archived sidebar loader in {loader}")
-    script = script.replace(live_menu, archived_menu).replace(strip_version, "")
-    # v14–v18 omitted the trailing slash, requiring a redirect for every menu request.
-    script = script.replace('.load(mod_entry,', '.load(`${mod_entry}/`,')
-    loader.write_text(script, encoding="utf8")
+def install_archive_sidebar(version_path: str) -> None:
+    """Install the sidebar loader for the dynamic menus shipped with v14–v19."""
+    source = Path(__file__).parent / "assets" / "sidebar-load-all.js"
+    destination = Path(version_path) / "theme" / "scripts" / "sidebar-load-all.js"
+    shutil.copyfile(source, destination)
 
 
 def add_archive_theme(version_path: str) -> None:
