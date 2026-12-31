@@ -192,9 +192,51 @@ def deploy_previous_version(version_data):
         logger.warning(f"{version_name}: download failed, falling back to git archive")
         create_version_archive(version_data=version_data, output_dir=archive_dir)
     extract_tar_gz(archive_path=archive_path, dest_path=dest_path)
+    if vpath == "v18":
+        restore_v18_technique_titles(Path(dest_path))
+    scope_archive_search(Path(dest_path))
     if vpath in {"v14", "v15", "v16", "v17", "v18", "v19"}:
         install_archive_sidebar(dest_path)
     add_archive_theme(dest_path)
+
+
+def restore_v18_technique_titles(version_path: Path) -> None:
+    """Recover titles missed by v18's single-line parser from its own technique pages."""
+    index = version_path / "search" / "techniques.json"
+    if not index.is_file():
+        return
+
+    documents = json.loads(index.read_text(encoding="utf8"))
+    missing = {doc["path"]: doc for doc in documents if not doc["title"]}
+    if not missing:
+        return
+
+    for page in (version_path / "techniques").rglob("index.html"):
+        path = "/" + page.relative_to(version_path).as_posix()
+        if path in missing:
+            match = re.search(r"<title>(.*?)\|", page.read_text(encoding="utf8"), re.DOTALL)
+            if match:
+                missing[path]["title"] = match.group(1).strip()
+    index.write_text(json.dumps(documents), encoding="utf8")
+
+
+def scope_archive_search(version_path: Path) -> None:
+    """Use the archived page's base URL for legacy FlexSearch downloads and invalidate live-data caches."""
+    scripts = version_path / "theme" / "scripts"
+    bundle = scripts / "search_bundle.js"
+    settings = scripts / "settings.js"
+    if not bundle.is_file() or not settings.is_file():
+        return
+
+    # The v13–v19 bundles use base_url for links but a separate empty baseURL for downloads.
+    source = bundle.read_text(encoding="utf8")
+    marker = 'baseURL:"",search'
+    if marker not in source:
+        return
+
+    bundle.write_text(source.replace(marker, "baseURL:base_url.slice(0,-1),search", 1), encoding="utf8")
+    with settings.open("a", encoding="utf8") as output:
+        output.write('\nbuild_uuid += "-archive-search";\n')
 
 
 def install_archive_sidebar(version_path: str) -> None:

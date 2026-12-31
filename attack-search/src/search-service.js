@@ -327,7 +327,6 @@ module.exports = class SearchService {
   }
 
   async renderPrebuiltPage(page, version) {
-    const current = () => this.valid() && version === this.renderVersion;
     if (this.partial) {
       this.render_container.empty();
       this.retained = page.map((doc) => doc.id);
@@ -339,19 +338,15 @@ module.exports = class SearchService {
     }
     // Keep early matches in place, including focus, if they still lead the filtered page.
     const keep = this.retained?.every((id, i) => page[i]?.id === id) ? this.retained.length : 0;
-    try {
-      const rest = await Promise.all(page.slice(keep).map((doc) => this.catalog.preview(doc.id)));
-      if (!current()) return;
-      this.retained = null;
-      if (keep) {
-        this.render_container.append(rest.map((doc) => this.#resultToHTML(doc)).join(''));
-        this.#renderResultsFooter();
-      } else {
-        this.render_container.empty();
-        this.#renderSearchResults(rest);
-      }
-    } catch (error) {
-      if (current()) this.showError(error, () => this.#renderCurrentSearchResultPage());
+    const rest = await Promise.all(page.slice(keep).map((doc) => this.catalog.preview(doc.id)));
+    if (!this.valid() || version !== this.renderVersion) return;
+    this.retained = null;
+    if (keep) {
+      this.render_container.append(rest.map((doc) => this.#resultToHTML(doc)).join(''));
+      this.#renderResultsFooter();
+    } else {
+      this.render_container.empty();
+      this.#renderSearchResults(rest);
     }
   }
 
@@ -802,7 +797,12 @@ module.exports = class SearchService {
     const page = this.searchResults.slice(startIndex, startIndex + this.pageLimit);
     if (this.catalog) {
       this.renderVersion += 1;
-      this.renderPrebuiltPage(page, this.renderVersion);
+      const version = this.renderVersion;
+      this.renderPrebuiltPage(page, version).catch((error) => {
+        if (this.valid() && version === this.renderVersion) {
+          this.showError(error, () => this.#renderCurrentSearchResultPage());
+        }
+      });
     } else {
       this.#renderSearchResults(page);
     }
@@ -1062,7 +1062,8 @@ module.exports = class SearchService {
     this.currentQuery.clean = query.trim();
 
     // build joined string
-    const terms = this.currentQuery.clean.split(/\s+/).map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const terms = this.currentQuery.clean.split(/\s+/)
+      .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`));
     const joined = `(${terms.join('|')})`;
     this.currentQuery.joined = new RegExp(joined, 'gi');
 

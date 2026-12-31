@@ -59,3 +59,39 @@ test('failed previews are retryable and concurrent reads share a request', async
   expect(results).toEqual([docs[0], docs[0]]);
   expect(global.fetch).toHaveBeenCalledTimes(3);
 });
+
+test('rejects document IDs that cannot be used in a generated filename', async () => {
+  await expect(build(directory, [{ ...docs[0], id: '../other' }])).rejects.toThrow('Invalid search document ID');
+});
+
+test('a release changes affected URLs while retaining unchanged previews', async () => {
+  const updated = docs.map(doc => (doc.id === 0 ? { ...doc, content: 'replacement text' } : doc));
+  const next = await build(directory, updated);
+  const read = name => JSON.parse(fs.readFileSync(path.join(directory, 'parts', name)));
+  const previous = read(filename);
+  const current = read(next);
+  expect(next).not.toBe(filename);
+  expect(current.files['doc-0']).not.toBe(previous.files['doc-0']);
+  expect(current.files['doc-1']).toBe(previous.files['doc-1']);
+  const fresh = await load('/versions/20/', next);
+  expect((await fresh.preview(0)).content).toBe('replacement text');
+  expect((await catalog.preview(0)).content).toBe(docs[0].content);
+  expect(await (await fresh.find('windows')).complete()).toEqual([expect.objectContaining({ id: 2 })]);
+});
+
+test('the generator writes only in the build working directory and reports failures', () => {
+  const { spawnSync } = require('node:child_process');
+  const script = require.resolve('../scripts/build-index.cjs');
+  const run = documents => spawnSync(process.execPath, [script, 'ignored-output'], {
+    cwd: directory,
+    input: JSON.stringify({ techniques: documents }),
+    encoding: 'utf8',
+  });
+  const success = run(docs);
+  expect(success.status).toBe(0);
+  expect(success.stdout).toBe(filename);
+  expect(fs.existsSync(path.join(directory, 'ignored-output'))).toBe(false);
+  const failure = run([{ ...docs[0], id: -1 }]);
+  expect(failure.status).toBe(1);
+  expect(failure.stderr).toContain('Invalid search document ID');
+});

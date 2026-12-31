@@ -22,6 +22,7 @@ async function buildIndex(directory, documents) {
 
   // Synchronous insertion preserves posting order (and file hashes) for equal scores.
   const docs = documents.map((doc) => {
+    if (!Number.isSafeInteger(doc.id) || doc.id < 0) throw new Error('Invalid search document ID');
     index.index.add(doc);
     const { content, ...metadata } = doc;
     files['doc-' + doc.id] = write('doc-' + doc.id, doc);
@@ -29,7 +30,8 @@ async function buildIndex(directory, documents) {
     const mentions = content.match(/(?<![A-Z0-9.])[A-Z]+\d+(?:\.\d+)?(?=$|[^A-Z0-9.]|\.(?!\d))/gi) || [];
     for (const id of new Set(mentions)) {
       const group = refs[bucket.reference(id)];
-      (group[doc.id] ||= []).push(id);
+      group[doc.id] ||= [];
+      group[doc.id].push(id);
     }
     return metadata;
   });
@@ -54,7 +56,12 @@ if (require.main === module) {
   const { searchFilePaths } = require('../src/settings');
   const groups = JSON.parse(fs.readFileSync(0, 'utf8'));
   const documents = searchFilePaths.flatMap(file => groups[path.basename(file, '.json')] || []);
-  buildIndex(process.argv[2], documents)
-    .then(filename => process.stdout.write(filename));
+  // The site generator sets the working directory to the generated search folder.
+  buildIndex('.', documents)
+    .then(filename => process.stdout.write(filename))
+    .catch((error) => {
+      console.error('Failed to build search partitions', error);
+      process.exitCode = 1;
+    });
 }
 module.exports = buildIndex;

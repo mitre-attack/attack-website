@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 from collections import defaultdict
+from pathlib import Path
 
 import bleach
 from loguru import logger
@@ -53,7 +54,7 @@ def generate_index():
             absolute_path = os.path.join(root, html_file)
             cleancontent, skipindex, title = clean(absolute_path)
 
-            path = absolute_path[6:]
+            path = "/" + Path(absolute_path).relative_to(site_config.web_directory).as_posix()
 
             if should_skip_search_path(path):
                 continue
@@ -88,7 +89,8 @@ def generate_index():
 
     # Use only this run's documents, even when a partial build left stale JSON files.
     result = subprocess.run(
-        ["node", "attack-search/scripts/build-index.cjs", searchable_pages],
+        ["node", str(Path("attack-search/scripts/build-index.cjs").resolve())],
+        cwd=searchable_pages,
         input=json.dumps(index_data),
         text=True,
         stdout=subprocess.PIPE,
