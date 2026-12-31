@@ -40,7 +40,7 @@ function searchPresentation() {
 }
 
 function filterMenu() {
-    filterPresentations("");
+    searchPresentation();
 }
 
 function updatePresentationCount(count, total) {
