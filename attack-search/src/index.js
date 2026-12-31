@@ -49,6 +49,15 @@ function prepare() {
   return catalog;
 }
 
+function prepareForSearch() {
+  const current = ticket;
+  prepare().then(() => {
+    if (ticket === current && !searchInput.val()) searchBody.hide();
+  }).catch((error) => {
+    if (ticket === current) searchService.showError(error, prepareForSearch);
+  });
+}
+
 function preload() {
   // Speculative failures are retried on the next open or query.
   prepare().catch(() => {});
@@ -95,7 +104,7 @@ const openSearch = function () {
   searchOverlay.show();
   searchOverlay.removeClass('hidden');
   searchInput.focus();
-  if (prebuilt) preload();
+  if (prebuilt) prepareForSearch();
 };
 
 // Close search overlay
@@ -279,7 +288,7 @@ searchInput.on('input', (e) => {
       const data = query ? await prepare() : null;
       if (valid()) await searchService.queryPrebuilt(query, data, valid);
     } catch (error) {
-      if (valid()) searchService.showError(error);
+      if (valid()) searchService.showError(error, () => searchInput.trigger('input'));
     }
   });
 });

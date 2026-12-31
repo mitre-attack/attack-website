@@ -9,6 +9,7 @@ const AttackIndex = require('./attack-index.js');
 // eslint-disable-next-line import/extensions
 const {
   searchBody,
+  searchInput,
   searchResultsFooter,
   searchResultsPagination,
 } = require('./components.js');
@@ -271,13 +272,30 @@ module.exports = class SearchService {
       .map(doc => this.#normalizeDocumentMetadata(doc));
   }
 
-  showError(error) {
+  #setRetryState(active) {
+    this.awaitingRetry = active;
+    searchInput.prop('disabled', active);
+    $('#search-filters :input').prop('disabled', active);
+  }
+
+  showError(error, retry) {
     this.renderVersion += 1;
-    if (!this.partial) this.render_container.empty();
+    if (!this.retained?.length) this.render_container.empty();
     // eslint-disable-next-line no-console
     console.error('Failed to load search data', error);
     searchBody.show();
-    searchResultsFooter.text('Search could not finish. Check your connection and try again.');
+    this.#clearResultsPagination();
+    this.#setRetryState(true);
+    searchResultsFooter.text('Search data could not be downloaded. Check your connection.')
+      .append('<button type="button" class="btn btn-primary" id="retry-search">Retry</button>');
+    const button = searchResultsFooter.find('#retry-search');
+    button.one('click', () => {
+      this.#setRetryState(false);
+      searchResultsFooter.text('Retrying search…');
+      searchInput.focus();
+      retry();
+    });
+    button.focus();
   }
 
   async queryPrebuilt(query, catalog, valid) {
@@ -333,7 +351,7 @@ module.exports = class SearchService {
         this.#renderSearchResults(rest);
       }
     } catch (error) {
-      if (current()) this.showError(error);
+      if (current()) this.showError(error, () => this.#renderCurrentSearchResultPage());
     }
   }
 
@@ -671,6 +689,7 @@ module.exports = class SearchService {
    * Clears query-scoped search state and resets filters to the default all-selected state.
    */
   clearSession() {
+    if (this.awaitingRetry) this.#setRetryState(false);
     this.renderVersion += 1;
     this.catalog = null;
     this.retained = null;

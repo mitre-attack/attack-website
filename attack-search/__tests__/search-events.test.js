@@ -9,6 +9,13 @@ const mockJquery = jest.fn((selector) => {
   }
 
   const api = {
+    append: jest.fn(() => api),
+    find: jest.fn(() => api),
+    one: jest.fn(() => api),
+    text: jest.fn(() => api),
+    html: jest.fn(() => api),
+    empty: jest.fn(() => api),
+    trigger: jest.fn(() => api),
     addClass: jest.fn(() => api),
     attr: jest.fn(() => api),
     data: jest.fn(),
@@ -222,6 +229,7 @@ describe('prebuilt search startup', () => {
       requestIdleCallback: jest.fn(),
       navigator: { connection: {} },
     };
+    jest.dontMock('../src/search-service.js');
     jest.doMock('../src/prebuilt', () => jest.fn().mockResolvedValue({}));
   });
 
@@ -241,6 +249,41 @@ describe('prebuilt search startup', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  test('retry resumes the failed preview page with the same filters', async () => {
+    const SearchService = require('../src/search-service');
+    const service = new SearchService('search-results', null, true);
+    const docs = Array.from({ length: 11 }, (_, id) => ({
+      id, title: 'Windows', path: '/techniques/', domains: ['enterprise'], pageType: 'techniques',
+    }));
+    service.selectedDomains.delete('ics');
+    service.allSearchResults = docs;
+    service.searchResults = docs;
+    service.valid = () => true;
+    const preview = jest.fn().mockRejectedValue(new Error('offline'));
+    service.catalog = { preview };
+    service.goToPage(2);
+    await new Promise(resolve => setImmediate(resolve));
+    const footer = mockJqueryApis['#search-results-footer'];
+    footer.one.mock.calls[0][1]();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(preview.mock.calls).toEqual([[10], [10]]);
+    expect(service.currentPage).toBe(2);
+    expect(service.selectedDomains.has('ics')).toBe(false);
+    expect(footer.one).toHaveBeenCalledTimes(2);
+    service.clearSession();
+    expect(mockJqueryApis['#search-input'].prop).toHaveBeenLastCalledWith('disabled', false);
+  });
+
+  test('a catalog failure after close cannot bring back the retry prompt', async () => {
+    window.navigator.connection.saveData = true;
+    require('../src/index');
+    require('../src/prebuilt').mockRejectedValueOnce(new Error('offline'));
+    handlerForSelector('#search-button')();
+    handlerForSelector('#close-search-icon')();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(mockJqueryApis['#search-results-footer'].one).not.toHaveBeenCalled();
+  });
+
   test('data saver defers until open and failed requests can retry', async () => {
     window.navigator.connection.saveData = true;
     require('../src/index');
@@ -249,7 +292,11 @@ describe('prebuilt search startup', () => {
     load.mockRejectedValueOnce(new Error('offline'));
     handlerForSelector('#search-button')();
     await new Promise(resolve => setImmediate(resolve));
-    handlerForSelector('#search-button')();
+    const footer = mockJqueryApis['#search-results-footer'];
+    expect(footer.append).toHaveBeenCalledWith(expect.stringContaining('id="retry-search"'));
+    expect(mockJqueryApis['#search-input'].prop).toHaveBeenCalledWith('disabled', true);
+    footer.one.mock.calls[0][1]();
+    expect(mockJqueryApis['#search-input'].prop).toHaveBeenCalledWith('disabled', false);
     expect(load).toHaveBeenCalledTimes(2);
   });
 });
